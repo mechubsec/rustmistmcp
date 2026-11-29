@@ -194,6 +194,7 @@ impl HttpMistClient {
             user_agent: format!("rustmistmcp/{}", env!("CARGO_PKG_VERSION")),
             max_response_bytes: config.max_response_bytes,
             extra_root_certificates: vec![],
+            explicit_proxy: None,
         };
 
         let http = mecmcp_http::HttpClient::new(http_config)
@@ -297,6 +298,7 @@ impl HttpMistClient {
             user_agent: "rustmistmcp-test".to_owned(),
             max_response_bytes: config.max_response_bytes,
             extra_root_certificates: trusted_root_pem,
+            explicit_proxy: None,
         };
 
         let http = mecmcp_http::HttpClient::new(http_config).expect("test client");
