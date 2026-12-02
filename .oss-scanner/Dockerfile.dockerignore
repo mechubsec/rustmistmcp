@@ -1,0 +1,3 @@
+# Takes precedence over the root .dockerignore (which allow-lists only the release image inputs); tests need examples/.
+target
+.git
