@@ -21,6 +21,8 @@ RUN rustup component add clippy rustfmt && cargo fetch --locked
 
 ENV CARGO_NET_OFFLINE=true
 
-RUN cargo build --locked --workspace --all-targets
-
-RUN cargo test --locked --workspace
+# Build and test in one layer, then drop target/: the debug target dir is ~13 GB and
+# made the BuildKit image export hang past the scanner's 40 minute limit.
+RUN cargo build --locked --workspace --all-targets \
+    && cargo test --locked --workspace \
+    && rm -rf target
