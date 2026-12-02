@@ -17,7 +17,7 @@ ENV CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS}
 
 # Fetch everything (crates.io + the mecmcp git tag) and install the toolchain
 # components rust-toolchain.toml asks for, while the network is still up.
-RUN rustup show active-toolchain && cargo fetch --locked
+RUN rustup component add clippy rustfmt && cargo fetch --locked
 
 ENV CARGO_NET_OFFLINE=true
 

@@ -3,11 +3,14 @@
 !Cargo.toml
 !Cargo.lock
 !rust-toolchain.toml
+!Dockerfile
 !crates/
 !crates/**
 !docs/
 !docs/mist-api/
-!docs/mist-api/catalog.json
+!docs/mist-api/*.json
+!examples/
+!examples/mist.example.json
 
 # Defense in depth: never re-include repository metadata, outputs, or secrets.
 .git
