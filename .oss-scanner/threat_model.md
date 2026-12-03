@@ -39,3 +39,6 @@ Less important: packaging scripts, systemd/LXC/OCI packaging, examples and docs.
 - Local-operator-controlled file contents (token and config files) being malicious is out of scope, except for secret leakage or fail-open parsing.
 - Known tracked gaps listed in docs/THREAT_MODEL.md (for example uncorrelated transport/handler request IDs, unsigned images).
 - Third-party dependency advisories already ignored in deny.toml with justification.
+
+## Scanner image note
+`target/` is removed after the in-image build and test (to fit the export size limit), so the first test run in the scanner recompiles from the offline cargo cache.
