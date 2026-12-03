@@ -92,4 +92,4 @@ jobs:
       # caller, never widened, so this job must grant them itself -- see
       # mecmcp's docs/RELEASE-WORKFLOWS.md.
       id-token: write
-    uses: mechubsec/mecmcp/.github/workflows/reusable-sign-release-tarball.yml@2f10880a37703b4a3f759beb4992413c86c7ac18 # v0.34.0
+    uses: mechubsec/mecmcp/.github/workflows/reusable-sign-release-tarball.yml@8fb19706d784e609b70f5a3c8ef31f252892f3a4 # v0.36.0
