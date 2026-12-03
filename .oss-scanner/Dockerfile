@@ -26,3 +26,6 @@ ENV CARGO_NET_OFFLINE=true
 RUN cargo build --locked --workspace --all-targets \
     && cargo test --locked --workspace \
     && rm -rf target
+
+# Build jobs above are for the image build only; the scanner runs on 2 CPUs / 8 GB.
+ENV CARGO_BUILD_JOBS=2
