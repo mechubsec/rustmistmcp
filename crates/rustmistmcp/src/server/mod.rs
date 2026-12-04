@@ -67,8 +67,10 @@ pub const KNOWN_TOOLS: &[&str] = &[
     "search_mist_audit_logs",
     "search_mist_bgp_peers",
     "search_mist_clients",
+    "search_mist_device_events",
     "search_mist_events",
     "search_mist_inventory",
+    "search_mist_marvis_actions",
     "search_mist_operations",
     "search_mist_peer_paths",
     "search_mist_service_path_events",
@@ -1088,6 +1090,7 @@ impl ReadEnvelope {
         };
         if redact_output {
             mecmcp_redact::redact_json_value(&mut data);
+            redact_signed_urls(&mut data);
         }
         let next_cursor = response
             .cursor
@@ -1104,6 +1107,23 @@ impl ReadEnvelope {
             truncated: false,
             budget_remaining,
         }
+    }
+}
+
+/// Replace `pcap_url` values (signed download links carrying a JWT) wherever they appear.
+fn redact_signed_urls(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Object(map) => {
+            for (key, inner) in map.iter_mut() {
+                if key == "pcap_url" && inner.is_string() {
+                    *inner = "[REDACTED]".into();
+                    continue;
+                }
+                redact_signed_urls(inner);
+            }
+        }
+        serde_json::Value::Array(items) => items.iter_mut().for_each(redact_signed_urls),
+        _ => {}
     }
 }
 
@@ -1517,6 +1537,50 @@ read_args!(EventSearchArgs {
     #[schemars(range(min = 1, max = 100))] limit: Option<u32>,
     search_after: Option<String>, sort: Option<String>, start: Option<String>,
     #[serde(rename = "type")] r#type: Option<String>,
+});
+read_args!(DeviceEventSearchArgs {
+    /// Organization UUID. Mutually exclusive with `site_id`.
+    org_id: Option<String>,
+    /// Site UUID. Mutually exclusive with `org_id`.
+    site_id: Option<String>,
+    mac: Option<String>, model: Option<String>, text: Option<String>,
+    /// Event type, e.g. `SW_PORT_DOWN`. See `listDeviceEventsDefinitions`.
+    #[serde(rename = "type")] r#type: Option<String>,
+    /// Org scope only: gateway, switch or ap.
+    device_type: Option<String>,
+    last_by: Option<String>,
+    /// Start of the window: epoch seconds or relative (`-1d`).
+    start: Option<String>,
+    /// End of the window: epoch seconds or relative (`now`).
+    end: Option<String>,
+    /// Window length when `start` is omitted, e.g. `10m`, `7d`. Mist defaults to 1d.
+    duration: Option<String>,
+    #[schemars(range(min = 1, max = 100))] limit: Option<u32>,
+    sort: Option<String>, search_after: Option<String>,
+});
+read_args!(MarvisActionSearchArgs {
+    /// Site UUID.
+    site_id: String,
+    mac: Option<String>,
+    /// Config type, e.g. `wired`.
+    #[serde(rename = "type")] r#type: Option<String>,
+    /// Source of the action, e.g. `marvis`.
+    src: Option<String>,
+    admin_id: Option<String>,
+    /// Operation, e.g. `disable_port`, `enable_port`, `update_mtu`, `add_vlans_to_port`.
+    op: Option<String>,
+    /// Port, e.g. `ge-0/0/13`.
+    port_id: Option<String>,
+    #[schemars(range(min = 1, max = 4094))] vlan_ids: Option<u32>,
+    /// Why Marvis acted, e.g. `rogue_dhcp_server_detected`.
+    reason: Option<String>,
+    /// Start of the window: epoch seconds or relative (`-1d`).
+    start: Option<String>,
+    /// End of the window: epoch seconds or relative (`now`).
+    end: Option<String>,
+    /// Window length when `start` is omitted, e.g. `10m`, `7d`. Mist defaults to 1d.
+    duration: Option<String>,
+    #[schemars(range(min = 1, max = 100))] limit: Option<u32>,
 });
 read_args!(AlarmSearchArgs {
     /// Organization UUID. Mutually exclusive with `site_id`.
@@ -2393,6 +2457,58 @@ impl MistHandler {
             .dispatch_named(
                 "search_mist_clients",
                 "searchSiteWirelessClients",
+                args,
+                &["site_id"],
+                MistCapability::OrdinaryRead,
+                &extensions,
+            )
+            .await)
+    }
+    #[tool(
+        name = "search_mist_device_events",
+        description = "Search device events (port up/down, config changes, reboots) in an organization or site. Time window via start/end or duration; page with search_after. `pcap_url` links are redacted."
+    )]
+    async fn search_mist_device_events(
+        &self,
+        Parameters(args): Parameters<DeviceEventSearchArgs>,
+        extensions: rmcp::model::Extensions,
+    ) -> Result<CallToolResult, rmcp::ErrorData> {
+        let scope = match wan::resolve_scope(args.org_id.as_deref(), args.site_id.as_deref()) {
+            Ok(scope) => scope,
+            Err(_) => {
+                return Ok(tool_result::<ReadEnvelope, _>(
+                    Err(MistCallError::AmbiguousScope),
+                    ResultFormat::PrettyJson,
+                    RESULT_LIMITS,
+                    OutputRedaction::Apply,
+                ));
+            }
+        };
+        let resolved = wan::device_events(scope);
+        Ok(self
+            .dispatch_named(
+                "search_mist_device_events",
+                resolved.operation_id,
+                args,
+                resolved.path_names,
+                MistCapability::OrdinaryRead,
+                &extensions,
+            )
+            .await)
+    }
+    #[tool(
+        name = "search_mist_marvis_actions",
+        description = "Search Marvis config actions at a site, e.g. ports Marvis auto-disabled or re-enabled (op=disable_port, src=marvis) and the reason. Time window via start/end or duration."
+    )]
+    async fn search_mist_marvis_actions(
+        &self,
+        Parameters(args): Parameters<MarvisActionSearchArgs>,
+        extensions: rmcp::model::Extensions,
+    ) -> Result<CallToolResult, rmcp::ErrorData> {
+        Ok(self
+            .dispatch_named(
+                "search_mist_marvis_actions",
+                "searchSiteMarvisConfigActions",
                 args,
                 &["site_id"],
                 MistCapability::OrdinaryRead,
@@ -4956,6 +5072,16 @@ mod tests {
         })
     }
 
+    #[test]
+    fn device_event_pcap_urls_are_redacted() {
+        let mut body = serde_json::json!({"results": [
+            {"type": "GW_X", "pcap_url": "https://h.invalid/d?jwt=FAKE-PCAP-JWT"}
+        ]});
+        redact_signed_urls(&mut body);
+        assert!(!body.to_string().contains("FAKE-PCAP-JWT"));
+        assert_eq!(body["results"][0]["type"], "GW_X");
+    }
+
     /// Resolve a `$ref` against the catalog's own component registry, one
     /// hop at a time, until a schema with no `$ref` is reached.
     fn resolve_schema<'a>(
@@ -5036,6 +5162,9 @@ mod tests {
             "listSiteWlans",
             "searchSiteWirelessClients",
             "searchSiteSystemEvents",
+            "searchSiteDeviceEvents",
+            "searchOrgDeviceEvents",
+            "searchSiteMarvisConfigActions",
             "searchSiteAlarms",
             "searchOrgAlarms",
             "listAlarmDefinitions",
@@ -5389,6 +5518,20 @@ mod tests {
         sweep!(
             search_mist_clients,
             serde_json::from_value::<ClientSearchArgs>(
+                serde_json::json!({"site_id": FIXTURE_SITE_ID})
+            )
+            .expect("args")
+        );
+        sweep!(
+            search_mist_device_events,
+            serde_json::from_value::<DeviceEventSearchArgs>(
+                serde_json::json!({"org_id": FIXTURE_ORG_ID})
+            )
+            .expect("args")
+        );
+        sweep!(
+            search_mist_marvis_actions,
+            serde_json::from_value::<MarvisActionSearchArgs>(
                 serde_json::json!({"site_id": FIXTURE_SITE_ID})
             )
             .expect("args")
