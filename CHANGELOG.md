@@ -10,6 +10,13 @@ visible rather than looking like those versions never existed.
 
 ## [Unreleased]
 
+### Added
+
+- `search_mist_device_events` (`searchOrgDeviceEvents` / `searchSiteDeviceEvents`) and
+  `search_mist_marvis_actions` (`searchSiteMarvisConfigActions`): read-only named tools
+  with `start`/`end`/`duration`, `limit` and paging. `invoke_mist_read` already allowed
+  these operation IDs. Device event `pcap_url` signed links are redacted.
+
 ## [0.5.3] - 2026-11-23
 
 ### Security

@@ -53,8 +53,10 @@ async fn registry_contains_only_the_approved_read_tools() {
         "search_mist_audit_logs",
         "search_mist_bgp_peers",
         "search_mist_clients",
+        "search_mist_device_events",
         "search_mist_events",
         "search_mist_inventory",
+        "search_mist_marvis_actions",
         "search_mist_operations",
         "search_mist_peer_paths",
         "search_mist_service_path_events",
@@ -425,6 +427,21 @@ async fn every_remote_named_workflow_resolves_to_its_one_approved_operation() {
             "search_mist_events",
             serde_json::json!({"site_id": site, "type": "device", "limit": 25}),
             "searchSiteSystemEvents",
+        ),
+        (
+            "search_mist_device_events",
+            serde_json::json!({"site_id": site, "type": "SW_PORT_DOWN", "duration": "7d", "limit": 25}),
+            "searchSiteDeviceEvents",
+        ),
+        (
+            "search_mist_device_events",
+            serde_json::json!({"org_id": ORG_ID, "device_type": "switch", "start": "-1d", "end": "now"}),
+            "searchOrgDeviceEvents",
+        ),
+        (
+            "search_mist_marvis_actions",
+            serde_json::json!({"site_id": site, "op": "disable_port", "src": "marvis", "port_id": "ge-0/0/13", "vlan_ids": 10, "duration": "7d", "limit": 25}),
+            "searchSiteMarvisConfigActions",
         ),
         (
             "search_mist_alarms",
