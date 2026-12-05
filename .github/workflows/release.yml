@@ -352,7 +352,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    uses: mechubsec/mecmcp/.github/workflows/reusable-registry-publish.yml@10272b03ea71c9d1b81001ee48dbe8607c43e0db # v0.38.0
+    uses: mechubsec/mecmcp/.github/workflows/reusable-registry-publish.yml@13e8a1aa06393f1150583f92d0e07a7921af124a # v0.38.1
     with:
       version: ${{ needs.tag-version.outputs.version }}
       oci-image: ghcr.io/${{ github.repository }}:${{ needs.tag-version.outputs.version }}
