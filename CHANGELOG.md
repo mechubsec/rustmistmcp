@@ -16,6 +16,7 @@ visible rather than looking like those versions never existed.
 
 ### Added
 
+- `plan_mist_change` validates `additional_config_cmds` lines on gateway templates and device profiles against the embedded Junos API catalog (`junos-catalog` 3.0.0), using the model and release of the org's gateways (first 100). It refuses the plan, with nearest-path suggestions, only when every gateway resolves to one family and train and a `set` path is unknown there; otherwise it adds `junos_catalog_warnings` to the plan. Fixes #238.
 - `search_mist_device_events` (`searchOrgDeviceEvents` / `searchSiteDeviceEvents`) and
   `search_mist_marvis_actions` (`searchSiteMarvisConfigActions`): read-only named tools
   with `start`/`end`/`duration`, `limit` and paging. `invoke_mist_read` already allowed

@@ -38,6 +38,7 @@ mecmcp-runtime.workspace = true
 mecmcp-secret.workspace = true
 mecmcp-server.workspace = true
 mecmcp-transport.workspace = true
+junos-catalog.workspace = true
 
 [dev-dependencies]
 async-trait.workspace = true
