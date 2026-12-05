@@ -28,19 +28,28 @@ pub(crate) struct Validation {
     pub warnings: Vec<String>,
 }
 
-/// The lines `patch` sets in `additional_config_cmds`, or none when the key is
-/// absent or null (merge-patch delete).
+/// The lines `patch` sets in `additional_config_cmds`, top level and inside
+/// `gateway_matching.rules[]`; none when absent or null (merge-patch delete).
 pub(crate) fn patched_commands(patch: &serde_json::Value) -> Vec<String> {
-    patch
-        .get("additional_config_cmds")
+    let rules = patch
+        .pointer("/gateway_matching/rules")
         .and_then(serde_json::Value::as_array)
-        .map(|lines| {
-            lines
-                .iter()
-                .filter_map(|line| line.as_str().map(str::to_owned))
-                .collect()
-        })
-        .unwrap_or_default()
+        .map_or(&[][..], Vec::as_slice);
+    std::iter::once(patch)
+        .chain(rules)
+        .filter_map(|holder| holder.get("additional_config_cmds")?.as_array())
+        .flatten()
+        .filter_map(|line| line.as_str().map(str::to_owned))
+        .collect()
+}
+
+/// Whether a merged object targets gateways: a device profile of another type
+/// (switch, ap) carries lines for other catalogs. A missing type is a gateway.
+pub(crate) fn is_gateway_object(after: &serde_json::Value) -> bool {
+    after
+        .get("type")
+        .and_then(serde_json::Value::as_str)
+        .is_none_or(|kind| kind == "gateway")
 }
 
 /// Checks `commands` against the catalog for each distinct family and train in
@@ -137,9 +146,10 @@ pub(crate) fn targets_from_search(body: &serde_json::Value) -> (Vec<Target>, boo
             ))
         })
         .collect();
-    let rows_ok = rows
-        .iter()
-        .all(|row| row.get("model").is_some() && row.get("version").is_some());
+    let rows_ok = rows.iter().all(|row| {
+        row.get("model").is_some_and(serde_json::Value::is_string)
+            && row.get("version").is_some_and(serde_json::Value::is_string)
+    });
     let total_ok = body
         .get("total")
         .and_then(serde_json::Value::as_u64)
@@ -239,8 +249,18 @@ mod tests {
 
     #[test]
     fn patch_extraction_and_search_parsing() {
-        let patch = serde_json::json!({"additional_config_cmds": ["set a b", 3]});
-        assert_eq!(patched_commands(&patch), vec!["set a b".to_owned()]);
+        let patch = serde_json::json!({"additional_config_cmds": ["set a b", 3],
+            "gateway_matching": {"rules": [{"additional_config_cmds": ["set c d"]}, {}]}});
+        assert_eq!(
+            patched_commands(&patch),
+            vec!["set a b".to_owned(), "set c d".to_owned()]
+        );
+        assert!(!is_gateway_object(&serde_json::json!({"type": "switch"})));
+        assert!(is_gateway_object(&serde_json::json!({"name": "x"})));
+        let (_, complete) = targets_from_search(
+            &serde_json::json!({"results": [{"model": null, "version": "23.4R2"}]}),
+        );
+        assert!(!complete);
         assert!(patched_commands(&serde_json::json!({"additional_config_cmds": null})).is_empty());
         let body = serde_json::json!({"results": [
             {"model": "SRX320", "version": "23.4R2"}, {"model": "SRX320", "version": "23.4R2"}, {"model": "x"}]});

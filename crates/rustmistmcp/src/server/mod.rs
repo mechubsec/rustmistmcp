@@ -2871,7 +2871,12 @@ impl MistHandler {
         } else {
             Vec::new()
         };
-        if !commands.is_empty() {
+        if !commands.is_empty() && !junos_check::is_gateway_object(&after) {
+            junos_warnings.push(
+                "additional_config_cmds was not validated: the object is not a gateway profile"
+                    .to_owned(),
+            );
+        } else if !commands.is_empty() {
             let mut query = QueryValues::new();
             query.insert("type".to_owned(), serde_json::json!("gateway"));
             query.insert("limit".to_owned(), serde_json::json!(100));
