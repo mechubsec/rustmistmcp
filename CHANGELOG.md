@@ -10,6 +10,8 @@ visible rather than looking like those versions never existed.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-05
+
 ### Changed
 
 - Bump mecmcp to 0.38.2 (from 0.38.0). `ApprovalRecord` gains `plan_digest`; no change needed here. Not adopted: skills feature, `check_tool_descriptions`, cross-server plan approval. The approval state schema becomes 10 only on the first plan-bound approval.
