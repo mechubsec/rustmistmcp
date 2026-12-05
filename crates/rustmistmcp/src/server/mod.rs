@@ -1,6 +1,7 @@
 //! Curated Mist MCP handler: read tools plus change-set-gated WAN edge mutations.
 
 mod change_set;
+mod junos_check;
 mod similarity;
 mod wan;
 mod wan_write;
@@ -2696,7 +2697,7 @@ impl MistHandler {
     }
     #[tool(
         name = "plan_mist_change",
-        description = "Stage a change set for a WAN edge configuration object (network, service, service policy, gateway template, or device profile). Returns a digest-bound plan ready for approval. Arrays replace wholesale; null deletes a field. Secret-bearing fields in the returned `before`/`after` (PSKs, shared secrets, API keys/tokens) are redacted; structural fields and non-secret metadata are preserved. The digest and plan lifecycle operate on the unredacted values, so redaction here never affects what is actually written. A patch containing the literal redaction placeholder is refused: omit a secret field to keep its current value, or supply the real value."
+        description = "Stage a change set for a WAN edge configuration object (network, service, service policy, gateway template, or device profile). Returns a digest-bound plan ready for approval. Raw Junos lines in `additional_config_cmds` are checked against the Junos API catalog: unknown paths are refused when all org gateways run one release, else reported in `junos_catalog_warnings`. Arrays replace wholesale; null deletes a field. Secret-bearing fields in the returned `before`/`after` (PSKs, shared secrets, API keys/tokens) are redacted; structural fields and non-secret metadata are preserved. The digest and plan lifecycle operate on the unredacted values, so redaction here never affects what is actually written. A patch containing the literal redaction placeholder is refused: omit a secret field to keep its current value, or supply the real value."
     )]
     async fn plan_mist_change(
         &self,
@@ -2860,6 +2861,81 @@ impl MistHandler {
 
         let after = wan_write::merge_patch(&before, &args.patch);
 
+        // Check any raw Junos lines the patch adds against the Junos catalog.
+        let mut junos_warnings: Vec<String> = Vec::new();
+        let commands = if matches!(
+            object,
+            wan::WanObject::GatewayTemplate | wan::WanObject::DeviceProfile
+        ) {
+            junos_check::patched_commands(&args.patch)
+        } else {
+            Vec::new()
+        };
+        if !commands.is_empty() {
+            let mut query = QueryValues::new();
+            query.insert("type".to_owned(), serde_json::json!("gateway"));
+            query.insert("limit".to_owned(), serde_json::json!(100));
+            let mut path = PathValues::new();
+            path.insert("org_id".to_owned(), args.org_id.clone());
+            let search = self
+                .dispatch_catalogued_read(
+                    CatalogRead {
+                        tool: "plan_mist_change",
+                        operation_id: "searchOrgDevices".to_owned(),
+                        path,
+                        query,
+                        cursor: None,
+                        capability: MistCapability::OrdinaryRead,
+                        redact_output: false,
+                    },
+                    &extensions,
+                )
+                .await;
+            let body = search
+                .content
+                .first()
+                .and_then(|content| content.as_text())
+                .and_then(|text| serde_json::from_str::<serde_json::Value>(&text.text).ok())
+                .and_then(|value| value.get("data").cloned());
+            let targets = match (search.is_error, &body) {
+                (Some(true), _) | (_, None) => {
+                    junos_warnings.push(
+                        "additional_config_cmds was not validated: the gateway lookup failed"
+                            .to_owned(),
+                    );
+                    Vec::new()
+                }
+                (_, Some(body)) => {
+                    let total = body.get("total").and_then(serde_json::Value::as_u64);
+                    let returned = body
+                        .get("results")
+                        .and_then(serde_json::Value::as_array)
+                        .map_or(0, Vec::len);
+                    if let Some(total) = total.filter(|total| *total > returned as u64) {
+                        junos_warnings.push(format!(
+                            "only the first {returned} of {total} org gateways were checked"
+                        ));
+                    }
+                    junos_check::targets_from_search(body)
+                }
+            };
+            let outcome = tokio::task::spawn_blocking(move || {
+                junos_check::validate(junos_catalog::Catalog::embedded(), &commands, &targets)
+            })
+            .await
+            .unwrap_or_default();
+            if let Some(reason) = outcome.rejection {
+                audit.fail(reason.clone());
+                return Ok(tool_result::<serde_json::Value, _>(
+                    Err::<serde_json::Value, _>(reason),
+                    ResultFormat::PrettyJson,
+                    RESULT_LIMITS,
+                    OutputRedaction::Apply,
+                ));
+            }
+            junos_warnings.extend(outcome.warnings);
+        }
+
         let staged = match change_set::stage_plan(
             &self.coordinator,
             owner.clone(),
@@ -2934,6 +3010,7 @@ impl MistHandler {
                 "before": null,
                 "before_state": "absent (create)",
                 "after": redacted_after,
+                "junos_catalog_warnings": junos_warnings,
             })
         } else {
             let mut redacted_before = staged.before.clone();
@@ -2944,6 +3021,7 @@ impl MistHandler {
                 "preview_digest": staged.preview_digest,
                 "before": redacted_before,
                 "after": redacted_after,
+                "junos_catalog_warnings": junos_warnings,
             })
         };
 
@@ -5796,6 +5874,55 @@ mod tests {
             unkeyed_read.is_err(),
             "a v6 digest produced through load_coordinator must not verify without the key"
         );
+    }
+
+    /// #238: raw Junos lines in a gateway template are checked against the
+    /// catalog for the org's gateways before a plan is staged.
+    #[tokio::test]
+    async fn plan_checks_additional_config_cmds_against_the_junos_catalog() {
+        let handler = MistHandler::with_client(
+            "https://api.mist.com/",
+            vec!["11111111-1111-1111-1111-111111111111".to_owned()],
+            BTreeMap::new(),
+            Arc::new(FixedResponseClient {
+                response: rustmistmcp_core::MistResponse {
+                    operation_id: "searchOrgDevices".to_owned(),
+                    status: 200,
+                    body: MistResponseBody::Json(serde_json::json!({
+                        "total": 1,
+                        "results": [{"type": "gateway", "model": "SRX320", "version": "23.4R2-S3.9"}]
+                    })),
+                    cursor: None,
+                    page: None,
+                },
+            }),
+        )
+        .expect("handler");
+        let plan = |cmd: &str| {
+            handler.plan_mist_change(
+                Parameters(PlanChangeArgs {
+                    object: WanObjectArg::GatewayTemplate,
+                    verb: WriteVerbArg::Create,
+                    org_id: "11111111-1111-1111-1111-111111111111".to_owned(),
+                    object_id: None,
+                    patch: serde_json::json!({"name": "t", "additional_config_cmds": [cmd]}),
+                }),
+                extensions(caller_named("owner", ActorType::Human)),
+            )
+        };
+        let rejected = plan("set system hostnme lab1").await.expect("call");
+        assert_eq!(rejected.is_error, Some(true), "{rejected:?}");
+        let text = rejected.content[0].as_text().expect("text").text.clone();
+        assert!(
+            text.contains("hostnme") && text.contains("nearest"),
+            "{text}"
+        );
+
+        let accepted = plan("set system host-name lab1").await.expect("call");
+        assert_ne!(accepted.is_error, Some(true), "{accepted:?}");
+        let text = accepted.content[0].as_text().expect("text").text.clone();
+        let plan_json: serde_json::Value = serde_json::from_str(&text).expect("json");
+        assert_eq!(plan_json["junos_catalog_warnings"], serde_json::json!([]));
     }
 }
 
