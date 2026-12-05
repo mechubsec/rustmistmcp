@@ -44,20 +44,28 @@ pub(crate) fn patched_commands(patch: &serde_json::Value) -> Vec<String> {
 }
 
 /// Checks `commands` against the catalog for each distinct family and train in
-/// `targets`. Loads only those families (the catalog decodes lazily). Blocking
+/// `targets`. `complete` is false when the gateway list may be partial, which
+/// rules out rejection. Loads only those families (the catalog decodes lazily). Blocking
 /// and CPU-bound on first use: call from `spawn_blocking`.
-pub(crate) fn validate(catalog: &Catalog, commands: &[String], targets: &[Target]) -> Validation {
+pub(crate) fn validate(
+    catalog: &Catalog,
+    commands: &[String],
+    targets: &[Target],
+    complete: bool,
+) -> Validation {
     let mut outcome = Validation::default();
     if commands.is_empty() {
         return outcome;
     }
     let mut resolutions: Vec<(Family, Train, Resolution)> = Vec::new();
     let mut unresolved = 0_usize;
+    let mut any_inexact = false;
     for target in targets {
         let Some(resolution) = catalog.resolve_config_for(&target.model, &target.version) else {
             unresolved += 1;
             continue;
         };
+        any_inexact |= resolution.warning.is_some();
         let key = (resolution.family, resolution.requested);
         if !resolutions
             .iter()
@@ -97,12 +105,11 @@ pub(crate) fn validate(catalog: &Catalog, commands: &[String], targets: &[Target
             .collect::<Vec<_>>()
             .join("; ");
         let strict = unknown.iter().any(|path| path.strict);
-        let exact = resolution.warning.is_none();
         let note = format!("not in the {family} {train} Junos catalog: {described}");
         // Reject only when the answer is unambiguous: one family and train
-        // across every target, an exact resolution, and a `set` line (not a
+        // across a complete list of targets, only exact resolutions, and a `set` line (not a
         // delete, whose absence is harmless).
-        if single && unresolved == 0 && strict && exact {
+        if single && complete && unresolved == 0 && strict && !any_inexact {
             outcome.rejection = Some(format!("additional_config_cmds has paths {note}"));
             return outcome;
         }
@@ -114,25 +121,34 @@ pub(crate) fn validate(catalog: &Catalog, commands: &[String], targets: &[Target
 }
 
 /// The distinct targets in a `searchOrgDevices` body (`results[]` with `model`
-/// and `version`). A row without both is skipped.
-pub(crate) fn targets_from_search(body: &serde_json::Value) -> Vec<Target> {
-    let seen: BTreeSet<(String, String)> = body
+/// and `version`) and whether the list is complete: false when a row lacks
+/// either field or `total` exceeds the rows returned.
+pub(crate) fn targets_from_search(body: &serde_json::Value) -> (Vec<Target>, bool) {
+    let rows = body
         .get("results")
         .and_then(serde_json::Value::as_array)
-        .map(|rows| {
-            rows.iter()
-                .filter_map(|row| {
-                    Some((
-                        row.get("model")?.as_str()?.to_owned(),
-                        row.get("version")?.as_str()?.to_owned(),
-                    ))
-                })
-                .collect()
+        .map_or(&[][..], Vec::as_slice);
+    let seen: BTreeSet<(String, String)> = rows
+        .iter()
+        .filter_map(|row| {
+            Some((
+                row.get("model")?.as_str()?.to_owned(),
+                row.get("version")?.as_str()?.to_owned(),
+            ))
         })
-        .unwrap_or_default();
-    seen.into_iter()
+        .collect();
+    let rows_ok = rows
+        .iter()
+        .all(|row| row.get("model").is_some() && row.get("version").is_some());
+    let total_ok = body
+        .get("total")
+        .and_then(serde_json::Value::as_u64)
+        .is_none_or(|total| total <= rows.len() as u64);
+    let targets = seen
+        .into_iter()
         .map(|(model, version)| Target { model, version })
-        .collect()
+        .collect();
+    (targets, rows_ok && total_ok)
 }
 
 #[cfg(test)]
@@ -157,6 +173,7 @@ mod tests {
             catalog,
             &lines(&["set system host-name lab1"]),
             &[srx("23.4R2-S3.9")],
+            true,
         );
         assert!(
             good.rejection.is_none() && good.warnings.is_empty(),
@@ -166,6 +183,7 @@ mod tests {
             catalog,
             &lines(&["set system hostnme lab1"]),
             &[srx("23.4R2-S3.9")],
+            true,
         );
         let message = bad.rejection.expect("rejected");
         assert!(
@@ -181,9 +199,25 @@ mod tests {
             catalog,
             &lines(&["set system hostnme lab1"]),
             &[srx("23.4R2-S3.9"), srx("24.4R1.9")],
+            true,
         );
         assert!(outcome.rejection.is_none(), "{outcome:?}");
         assert!(!outcome.warnings.is_empty());
+    }
+
+    #[test]
+    fn incomplete_gateway_list_only_warns() {
+        let catalog = Catalog::embedded();
+        let outcome = validate(
+            catalog,
+            &lines(&["set system hostnme lab1"]),
+            &[srx("23.4R2-S3.9")],
+            false,
+        );
+        assert!(
+            outcome.rejection.is_none() && !outcome.warnings.is_empty(),
+            "{outcome:?}"
+        );
     }
 
     #[test]
@@ -193,7 +227,7 @@ mod tests {
             model: "SSR120".to_owned(),
             version: "6.3.0".to_owned(),
         };
-        let outcome = validate(catalog, &lines(&["set system hostnme x"]), &[ssr]);
+        let outcome = validate(catalog, &lines(&["set system hostnme x"]), &[ssr], true);
         assert!(outcome.rejection.is_none());
         assert!(
             outcome
@@ -210,6 +244,8 @@ mod tests {
         assert!(patched_commands(&serde_json::json!({"additional_config_cmds": null})).is_empty());
         let body = serde_json::json!({"results": [
             {"model": "SRX320", "version": "23.4R2"}, {"model": "SRX320", "version": "23.4R2"}, {"model": "x"}]});
-        assert_eq!(targets_from_search(&body).len(), 1);
+        let (targets, complete) = targets_from_search(&body);
+        assert_eq!(targets.len(), 1);
+        assert!(!complete, "row without version");
     }
 }

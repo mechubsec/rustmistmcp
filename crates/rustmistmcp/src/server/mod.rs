@@ -2897,13 +2897,13 @@ impl MistHandler {
                 .and_then(|content| content.as_text())
                 .and_then(|text| serde_json::from_str::<serde_json::Value>(&text.text).ok())
                 .and_then(|value| value.get("data").cloned());
-            let targets = match (search.is_error, &body) {
+            let (targets, complete) = match (search.is_error, &body) {
                 (Some(true), _) | (_, None) => {
                     junos_warnings.push(
                         "additional_config_cmds was not validated: the gateway lookup failed"
                             .to_owned(),
                     );
-                    Vec::new()
+                    (Vec::new(), false)
                 }
                 (_, Some(body)) => {
                     let total = body.get("total").and_then(serde_json::Value::as_u64);
@@ -2920,7 +2920,12 @@ impl MistHandler {
                 }
             };
             let outcome = tokio::task::spawn_blocking(move || {
-                junos_check::validate(junos_catalog::Catalog::embedded(), &commands, &targets)
+                junos_check::validate(
+                    junos_catalog::Catalog::embedded(),
+                    &commands,
+                    &targets,
+                    complete,
+                )
             })
             .await
             .unwrap_or_default();
