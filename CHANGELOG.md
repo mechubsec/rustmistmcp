@@ -10,6 +10,8 @@ visible rather than looking like those versions never existed.
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-06
+
 ### Changed
 
 - Bump mecmcp to 0.38.3 (crates, CI and release workflow pins). BFD `| display xml` output is no longer masked by the redactor (mecmcp#678).
