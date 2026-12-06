@@ -26,7 +26,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       actions: read
-    timeout-minutes: 10
+    timeout-minutes: 30
     steps:
       - name: Locate release.yml run for this tag
         id: run
@@ -36,13 +36,24 @@ jobs:
           TAG: ${{ github.event.release.tag_name }}
         run: |
           set -euo pipefail
-          run_id=$(gh run list --repo "$REPO" --workflow release.yml --branch "$TAG" \
-            --status success --json databaseId --jq '.[0].databaseId')
-          [[ -n $run_id && $run_id != "null" ]] || {
-            echo "no successful release.yml run found for tag $TAG" >&2
-            exit 1
-          }
-          echo "id=$run_id" >> "$GITHUB_OUTPUT"
+          # A release is usually published while the tag's release.yml run is
+          # still building, so wait for it instead of failing straight away.
+          for _ in $(seq 1 50); do
+            read -r run_id status conclusion < <(gh run list --repo "$REPO" --workflow release.yml \
+              --branch "$TAG" --event push --limit 1 --json databaseId,status,conclusion \
+              --jq '.[0] | "\(.databaseId) \(.status) \(.conclusion)"') || true
+            if [[ ${status:-} == completed ]]; then
+              [[ $conclusion == success ]] || {
+                echo "release.yml run $run_id for tag $TAG concluded $conclusion" >&2
+                exit 1
+              }
+              echo "id=$run_id" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            sleep 30
+          done
+          echo "release.yml run for tag $TAG did not complete within 25 minutes" >&2
+          exit 1
 
       - name: Download archive artifact
         env:
