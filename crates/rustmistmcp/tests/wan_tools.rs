@@ -581,3 +581,42 @@ async fn wan_config_get_resolves_each_object_and_places_the_id_in_the_path() {
         );
     }
 }
+
+#[tokio::test]
+async fn device_events_resolve_scope_and_forward_window() {
+    for (args, expected) in [
+        (
+            serde_json::json!({"org_id": ORG_ID}),
+            "searchOrgDeviceEvents",
+        ),
+        (
+            serde_json::json!({"site_id": SITE_ID}),
+            "searchSiteDeviceEvents",
+        ),
+    ] {
+        let request = record_call("search_mist_device_events", args.clone())
+            .await
+            .unwrap_or_else(|error| panic!("call {args} failed: {error}"));
+        assert_eq!(request.operation_id, expected);
+    }
+    let windowed = record_call(
+        "search_mist_device_events",
+        serde_json::json!({"site_id": SITE_ID, "duration": "7d", "limit": 5}),
+    )
+    .await
+    .expect("call");
+    assert_eq!(windowed.query["duration"], "7d");
+    assert_eq!(windowed.query["limit"], 5);
+    for args in [
+        serde_json::json!({}),
+        serde_json::json!({"org_id": ORG_ID, "site_id": SITE_ID}),
+        serde_json::json!({"site_id": SITE_ID, "limit": 1000}),
+    ] {
+        assert!(
+            record_call("search_mist_device_events", args.clone())
+                .await
+                .is_err(),
+            "must be refused: {args}"
+        );
+    }
+}

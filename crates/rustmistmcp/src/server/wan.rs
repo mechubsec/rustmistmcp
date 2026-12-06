@@ -128,6 +128,20 @@ pub(crate) fn bgp_peers(scope: WanScope, mode: StatsMode) -> Resolved {
     }
 }
 
+/// Resolve the device event search for a scope.
+pub(crate) fn device_events(scope: WanScope) -> Resolved {
+    match scope {
+        WanScope::Org => Resolved {
+            operation_id: "searchOrgDeviceEvents",
+            path_names: &["org_id"],
+        },
+        WanScope::Site => Resolved {
+            operation_id: "searchSiteDeviceEvents",
+            path_names: &["site_id"],
+        },
+    }
+}
+
 /// Resolve alarm search/count for a scope and mode.
 pub(crate) fn alarms(scope: WanScope, mode: StatsMode) -> Resolved {
     match (scope, mode) {

@@ -8,9 +8,9 @@ const SERVER_MANIFEST: &str = include_str!("../../rustmistmcp/Cargo.toml");
 
 /// The commit `MECMCP_TAG` must resolve to. Checked against the lockfile so a
 /// moved tag cannot silently change the code this server links.
-const MECMCP_REVISION: &str = "8fb19706d784e609b70f5a3c8ef31f252892f3a4";
+const MECMCP_REVISION: &str = "e975f81e77d701672ac6bfd6f8c513feb076b73b";
 /// The released tag every shared crate is pinned to.
-const MECMCP_TAG: &str = "v0.36.0";
+const MECMCP_TAG: &str = "v0.38.2";
 /// Lockfile text, for verifying the tag resolved to `MECMCP_REVISION`.
 const LOCKFILE: &str = include_str!("../../../Cargo.lock");
 
@@ -20,7 +20,7 @@ fn workspace_metadata_lints_and_shared_revision_are_locked() {
         "members = [\"crates/rustmistmcp-core\", \"crates/rustmistmcp\"]",
         "default-members = [\"crates/rustmistmcp-core\", \"crates/rustmistmcp\"]",
         "resolver = \"2\"",
-        "version = \"0.5.3\"",
+        "version = \"0.6.0\"",
         "edition = \"2024\"",
         "rust-version = \"1.89\"",
         "license = \"MIT\"",

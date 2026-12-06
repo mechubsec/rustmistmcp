@@ -289,7 +289,7 @@ jobs:
             -v "$PWD:/workspace:ro" \
             -v "$PWD/dist:/output" \
             -w /workspace \
-            rust:1.100.0-slim-bookworm@sha256:7c7d4eb4d05b7781187a327809466cfddf29753f6defdc3d19a0e291951b7a37 \
+            rust:1.100.0-slim-bookworm@sha256:bb875b0f8ce726053e259034848c471840e96bfe591fd52556178ae9a05e6126 \
             scripts/build-release.sh
       - name: Verify checksum, extraction, executable, hash, and glibc floor
         run: |
@@ -352,7 +352,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    uses: mechubsec/mecmcp/.github/workflows/reusable-registry-publish.yml@2f10880a37703b4a3f759beb4992413c86c7ac18 # v0.34.0
+    uses: mechubsec/mecmcp/.github/workflows/reusable-registry-publish.yml@e975f81e77d701672ac6bfd6f8c513feb076b73b # v0.38.2
     with:
       version: ${{ needs.tag-version.outputs.version }}
       oci-image: ghcr.io/${{ github.repository }}:${{ needs.tag-version.outputs.version }}

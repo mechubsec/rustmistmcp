@@ -1,6 +1,7 @@
 //! Curated Mist MCP handler: read tools plus change-set-gated WAN edge mutations.
 
 mod change_set;
+mod junos_check;
 mod similarity;
 mod wan;
 mod wan_write;
@@ -67,8 +68,10 @@ pub const KNOWN_TOOLS: &[&str] = &[
     "search_mist_audit_logs",
     "search_mist_bgp_peers",
     "search_mist_clients",
+    "search_mist_device_events",
     "search_mist_events",
     "search_mist_inventory",
+    "search_mist_marvis_actions",
     "search_mist_operations",
     "search_mist_peer_paths",
     "search_mist_service_path_events",
@@ -1088,6 +1091,7 @@ impl ReadEnvelope {
         };
         if redact_output {
             mecmcp_redact::redact_json_value(&mut data);
+            redact_signed_urls(&mut data);
         }
         let next_cursor = response
             .cursor
@@ -1104,6 +1108,23 @@ impl ReadEnvelope {
             truncated: false,
             budget_remaining,
         }
+    }
+}
+
+/// Replace `pcap_url` values (signed download links carrying a JWT) wherever they appear.
+fn redact_signed_urls(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Object(map) => {
+            for (key, inner) in map.iter_mut() {
+                if key == "pcap_url" && inner.is_string() {
+                    *inner = "[REDACTED]".into();
+                    continue;
+                }
+                redact_signed_urls(inner);
+            }
+        }
+        serde_json::Value::Array(items) => items.iter_mut().for_each(redact_signed_urls),
+        _ => {}
     }
 }
 
@@ -1517,6 +1538,50 @@ read_args!(EventSearchArgs {
     #[schemars(range(min = 1, max = 100))] limit: Option<u32>,
     search_after: Option<String>, sort: Option<String>, start: Option<String>,
     #[serde(rename = "type")] r#type: Option<String>,
+});
+read_args!(DeviceEventSearchArgs {
+    /// Organization UUID. Mutually exclusive with `site_id`.
+    org_id: Option<String>,
+    /// Site UUID. Mutually exclusive with `org_id`.
+    site_id: Option<String>,
+    mac: Option<String>, model: Option<String>, text: Option<String>,
+    /// Event type, e.g. `SW_PORT_DOWN`. See `listDeviceEventsDefinitions`.
+    #[serde(rename = "type")] r#type: Option<String>,
+    /// Org scope only: gateway, switch or ap.
+    device_type: Option<String>,
+    last_by: Option<String>,
+    /// Start of the window: epoch seconds or relative (`-1d`).
+    start: Option<String>,
+    /// End of the window: epoch seconds or relative (`now`).
+    end: Option<String>,
+    /// Window length when `start` is omitted, e.g. `10m`, `7d`. Mist defaults to 1d.
+    duration: Option<String>,
+    #[schemars(range(min = 1, max = 100))] limit: Option<u32>,
+    sort: Option<String>, search_after: Option<String>,
+});
+read_args!(MarvisActionSearchArgs {
+    /// Site UUID.
+    site_id: String,
+    mac: Option<String>,
+    /// Config type, e.g. `wired`.
+    #[serde(rename = "type")] r#type: Option<String>,
+    /// Source of the action, e.g. `marvis`.
+    src: Option<String>,
+    admin_id: Option<String>,
+    /// Operation, e.g. `disable_port`, `enable_port`, `update_mtu`, `add_vlans_to_port`.
+    op: Option<String>,
+    /// Port, e.g. `ge-0/0/13`.
+    port_id: Option<String>,
+    #[schemars(range(min = 1, max = 4094))] vlan_ids: Option<u32>,
+    /// Why Marvis acted, e.g. `rogue_dhcp_server_detected`.
+    reason: Option<String>,
+    /// Start of the window: epoch seconds or relative (`-1d`).
+    start: Option<String>,
+    /// End of the window: epoch seconds or relative (`now`).
+    end: Option<String>,
+    /// Window length when `start` is omitted, e.g. `10m`, `7d`. Mist defaults to 1d.
+    duration: Option<String>,
+    #[schemars(range(min = 1, max = 100))] limit: Option<u32>,
 });
 read_args!(AlarmSearchArgs {
     /// Organization UUID. Mutually exclusive with `site_id`.
@@ -2401,6 +2466,58 @@ impl MistHandler {
             .await)
     }
     #[tool(
+        name = "search_mist_device_events",
+        description = "Search device events (port up/down, config changes, reboots) in an organization or site. Time window via start/end or duration; page with search_after. `pcap_url` links are redacted."
+    )]
+    async fn search_mist_device_events(
+        &self,
+        Parameters(args): Parameters<DeviceEventSearchArgs>,
+        extensions: rmcp::model::Extensions,
+    ) -> Result<CallToolResult, rmcp::ErrorData> {
+        let scope = match wan::resolve_scope(args.org_id.as_deref(), args.site_id.as_deref()) {
+            Ok(scope) => scope,
+            Err(_) => {
+                return Ok(tool_result::<ReadEnvelope, _>(
+                    Err(MistCallError::AmbiguousScope),
+                    ResultFormat::PrettyJson,
+                    RESULT_LIMITS,
+                    OutputRedaction::Apply,
+                ));
+            }
+        };
+        let resolved = wan::device_events(scope);
+        Ok(self
+            .dispatch_named(
+                "search_mist_device_events",
+                resolved.operation_id,
+                args,
+                resolved.path_names,
+                MistCapability::OrdinaryRead,
+                &extensions,
+            )
+            .await)
+    }
+    #[tool(
+        name = "search_mist_marvis_actions",
+        description = "Search Marvis config actions at a site, e.g. ports Marvis auto-disabled or re-enabled (op=disable_port, src=marvis) and the reason. Time window via start/end or duration."
+    )]
+    async fn search_mist_marvis_actions(
+        &self,
+        Parameters(args): Parameters<MarvisActionSearchArgs>,
+        extensions: rmcp::model::Extensions,
+    ) -> Result<CallToolResult, rmcp::ErrorData> {
+        Ok(self
+            .dispatch_named(
+                "search_mist_marvis_actions",
+                "searchSiteMarvisConfigActions",
+                args,
+                &["site_id"],
+                MistCapability::OrdinaryRead,
+                &extensions,
+            )
+            .await)
+    }
+    #[tool(
         name = "search_mist_events",
         description = "Search site system events."
     )]
@@ -2580,7 +2697,7 @@ impl MistHandler {
     }
     #[tool(
         name = "plan_mist_change",
-        description = "Stage a change set for a WAN edge configuration object (network, service, service policy, gateway template, or device profile). Returns a digest-bound plan ready for approval. Arrays replace wholesale; null deletes a field. Secret-bearing fields in the returned `before`/`after` (PSKs, shared secrets, API keys/tokens) are redacted; structural fields and non-secret metadata are preserved. The digest and plan lifecycle operate on the unredacted values, so redaction here never affects what is actually written. A patch containing the literal redaction placeholder is refused: omit a secret field to keep its current value, or supply the real value."
+        description = "Stage a change set for a WAN edge configuration object (network, service, service policy, gateway template, or device profile). Returns a digest-bound plan ready for approval. Raw Junos lines in `additional_config_cmds` are checked against the Junos API catalog: unknown paths are refused when all org gateways run one release, else reported in `junos_catalog_warnings`. Arrays replace wholesale; null deletes a field. Secret-bearing fields in the returned `before`/`after` (PSKs, shared secrets, API keys/tokens) are redacted; structural fields and non-secret metadata are preserved. The digest and plan lifecycle operate on the unredacted values, so redaction here never affects what is actually written. A patch containing the literal redaction placeholder is refused: omit a secret field to keep its current value, or supply the real value."
     )]
     async fn plan_mist_change(
         &self,
@@ -2744,6 +2861,91 @@ impl MistHandler {
 
         let after = wan_write::merge_patch(&before, &args.patch);
 
+        // Check any raw Junos lines the patch adds against the Junos catalog.
+        let mut junos_warnings: Vec<String> = Vec::new();
+        let commands = if matches!(
+            object,
+            wan::WanObject::GatewayTemplate | wan::WanObject::DeviceProfile
+        ) {
+            junos_check::patched_commands(&args.patch)
+        } else {
+            Vec::new()
+        };
+        if !commands.is_empty() && !junos_check::is_gateway_object(&after) {
+            junos_warnings.push(
+                "additional_config_cmds was not validated: the object is not a gateway profile"
+                    .to_owned(),
+            );
+        } else if !commands.is_empty() {
+            let mut query = QueryValues::new();
+            query.insert("type".to_owned(), serde_json::json!("gateway"));
+            query.insert("limit".to_owned(), serde_json::json!(100));
+            let mut path = PathValues::new();
+            path.insert("org_id".to_owned(), args.org_id.clone());
+            let search = self
+                .dispatch_catalogued_read(
+                    CatalogRead {
+                        tool: "plan_mist_change",
+                        operation_id: "searchOrgDevices".to_owned(),
+                        path,
+                        query,
+                        cursor: None,
+                        capability: MistCapability::OrdinaryRead,
+                        redact_output: false,
+                    },
+                    &extensions,
+                )
+                .await;
+            let body = search
+                .content
+                .first()
+                .and_then(|content| content.as_text())
+                .and_then(|text| serde_json::from_str::<serde_json::Value>(&text.text).ok())
+                .and_then(|value| value.get("data").cloned());
+            let (targets, complete) = match (search.is_error, &body) {
+                (Some(true), _) | (_, None) => {
+                    junos_warnings.push(
+                        "additional_config_cmds was not validated: the gateway lookup failed"
+                            .to_owned(),
+                    );
+                    (Vec::new(), false)
+                }
+                (_, Some(body)) => {
+                    let total = body.get("total").and_then(serde_json::Value::as_u64);
+                    let returned = body
+                        .get("results")
+                        .and_then(serde_json::Value::as_array)
+                        .map_or(0, Vec::len);
+                    if let Some(total) = total.filter(|total| *total > returned as u64) {
+                        junos_warnings.push(format!(
+                            "only the first {returned} of {total} org gateways were checked"
+                        ));
+                    }
+                    junos_check::targets_from_search(body)
+                }
+            };
+            let outcome = tokio::task::spawn_blocking(move || {
+                junos_check::validate(
+                    junos_catalog::Catalog::embedded(),
+                    &commands,
+                    &targets,
+                    complete,
+                )
+            })
+            .await
+            .unwrap_or_default();
+            if let Some(reason) = outcome.rejection {
+                audit.fail(reason.clone());
+                return Ok(tool_result::<serde_json::Value, _>(
+                    Err::<serde_json::Value, _>(reason),
+                    ResultFormat::PrettyJson,
+                    RESULT_LIMITS,
+                    OutputRedaction::Apply,
+                ));
+            }
+            junos_warnings.extend(outcome.warnings);
+        }
+
         let staged = match change_set::stage_plan(
             &self.coordinator,
             owner.clone(),
@@ -2818,6 +3020,7 @@ impl MistHandler {
                 "before": null,
                 "before_state": "absent (create)",
                 "after": redacted_after,
+                "junos_catalog_warnings": junos_warnings,
             })
         } else {
             let mut redacted_before = staged.before.clone();
@@ -2828,6 +3031,7 @@ impl MistHandler {
                 "preview_digest": staged.preview_digest,
                 "before": redacted_before,
                 "after": redacted_after,
+                "junos_catalog_warnings": junos_warnings,
             })
         };
 
@@ -4956,6 +5160,16 @@ mod tests {
         })
     }
 
+    #[test]
+    fn device_event_pcap_urls_are_redacted() {
+        let mut body = serde_json::json!({"results": [
+            {"type": "GW_X", "pcap_url": "https://h.invalid/d?jwt=FAKE-PCAP-JWT"}
+        ]});
+        redact_signed_urls(&mut body);
+        assert!(!body.to_string().contains("FAKE-PCAP-JWT"));
+        assert_eq!(body["results"][0]["type"], "GW_X");
+    }
+
     /// Resolve a `$ref` against the catalog's own component registry, one
     /// hop at a time, until a schema with no `$ref` is reached.
     fn resolve_schema<'a>(
@@ -5036,6 +5250,9 @@ mod tests {
             "listSiteWlans",
             "searchSiteWirelessClients",
             "searchSiteSystemEvents",
+            "searchSiteDeviceEvents",
+            "searchOrgDeviceEvents",
+            "searchSiteMarvisConfigActions",
             "searchSiteAlarms",
             "searchOrgAlarms",
             "listAlarmDefinitions",
@@ -5394,6 +5611,20 @@ mod tests {
             .expect("args")
         );
         sweep!(
+            search_mist_device_events,
+            serde_json::from_value::<DeviceEventSearchArgs>(
+                serde_json::json!({"org_id": FIXTURE_ORG_ID})
+            )
+            .expect("args")
+        );
+        sweep!(
+            search_mist_marvis_actions,
+            serde_json::from_value::<MarvisActionSearchArgs>(
+                serde_json::json!({"site_id": FIXTURE_SITE_ID})
+            )
+            .expect("args")
+        );
+        sweep!(
             search_mist_events,
             serde_json::from_value::<EventSearchArgs>(
                 serde_json::json!({"site_id": FIXTURE_SITE_ID})
@@ -5653,6 +5884,55 @@ mod tests {
             unkeyed_read.is_err(),
             "a v6 digest produced through load_coordinator must not verify without the key"
         );
+    }
+
+    /// #238: raw Junos lines in a gateway template are checked against the
+    /// catalog for the org's gateways before a plan is staged.
+    #[tokio::test]
+    async fn plan_checks_additional_config_cmds_against_the_junos_catalog() {
+        let handler = MistHandler::with_client(
+            "https://api.mist.com/",
+            vec!["11111111-1111-1111-1111-111111111111".to_owned()],
+            BTreeMap::new(),
+            Arc::new(FixedResponseClient {
+                response: rustmistmcp_core::MistResponse {
+                    operation_id: "searchOrgDevices".to_owned(),
+                    status: 200,
+                    body: MistResponseBody::Json(serde_json::json!({
+                        "total": 1,
+                        "results": [{"type": "gateway", "model": "SRX320", "version": "23.4R2-S3.9"}]
+                    })),
+                    cursor: None,
+                    page: None,
+                },
+            }),
+        )
+        .expect("handler");
+        let plan = |cmd: &str| {
+            handler.plan_mist_change(
+                Parameters(PlanChangeArgs {
+                    object: WanObjectArg::GatewayTemplate,
+                    verb: WriteVerbArg::Create,
+                    org_id: "11111111-1111-1111-1111-111111111111".to_owned(),
+                    object_id: None,
+                    patch: serde_json::json!({"name": "t", "additional_config_cmds": [cmd]}),
+                }),
+                extensions(caller_named("owner", ActorType::Human)),
+            )
+        };
+        let rejected = plan("set system hostnme lab1").await.expect("call");
+        assert_eq!(rejected.is_error, Some(true), "{rejected:?}");
+        let text = rejected.content[0].as_text().expect("text").text.clone();
+        assert!(
+            text.contains("hostnme") && text.contains("nearest"),
+            "{text}"
+        );
+
+        let accepted = plan("set system host-name lab1").await.expect("call");
+        assert_ne!(accepted.is_error, Some(true), "{accepted:?}");
+        let text = accepted.content[0].as_text().expect("text").text.clone();
+        let plan_json: serde_json::Value = serde_json::from_str(&text).expect("json");
+        assert_eq!(plan_json["junos_catalog_warnings"], serde_json::json!([]));
     }
 }
 
