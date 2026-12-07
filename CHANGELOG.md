@@ -10,6 +10,12 @@ visible rather than looking like those versions never existed.
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-07
+
+### Security
+
+- Bump serde_json to 1.0.157 (RUSTSEC-2026-0649, RUSTSEC-2026-0650). Lockfile-only.
+
 ## [0.6.1] - 2026-12-06
 
 ### Changed
