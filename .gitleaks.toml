@@ -2,3 +2,12 @@ title = "rustmistmcp gitleaks config"
 
 [extend]
 path = ".gitleaks-vendor.toml"
+
+# Vendor OpenAPI example values (fake keys/JWTs/tokens in Mist's published
+# spec). Exact paths only; default and vendor rules still apply everywhere else.
+[[allowlists]]
+description = "vendor OpenAPI example values"
+paths = [
+  '''^docs/mist-api/mist-openapi\.json$''',
+  '''^docs/mist-api/catalog\.json$''',
+]
