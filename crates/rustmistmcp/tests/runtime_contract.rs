@@ -1,3 +1,5 @@
+// rustls 0.23.48 deprecates the ring provider; aws-lc-rs switch tracked in #259
+#![allow(deprecated)]
 //! Runtime composition contracts for the Mist MCP binary.
 
 use axum::http::StatusCode;
