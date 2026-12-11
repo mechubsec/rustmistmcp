@@ -24,7 +24,7 @@ RUN triplet="$(gcc -dumpmachine | sed 's/-pc-/-/')" \
 
 # Distroless base-nossl supplies the CA trust store without libssl3t64/libcrypto
 # (the binary is rustls-only; libssl3t64 carries unfixed CVE-2026-124709).
-FROM gcr.io/distroless/base-nossl-debian13:nonroot@sha256:4006ac92504be607b70de01d1f64f38288c69fcd8faa820f6d3aed266ea32ac5
+FROM gcr.io/distroless/base-nossl-debian13:nonroot@sha256:a6d287ece9070d33e24682f426e24c95f3ee30ca5a5ffc0826d6be87aba0441b
 ARG VERSION=0.0.0-pre-release
 ARG REVISION=unknown
 ARG CREATED=unknown
