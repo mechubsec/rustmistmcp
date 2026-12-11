@@ -63,7 +63,7 @@ mecmcp-runtime = { version = "0.38.3", git = "https://github.com/mechubsec/mecmc
 mecmcp-secret = { version = "0.38.3", git = "https://github.com/mechubsec/mecmcp", tag = "v0.38.3" }
 mecmcp-server = { version = "0.38.3", git = "https://github.com/mechubsec/mecmcp", tag = "v0.38.3" }
 mecmcp-transport = { version = "0.38.3", git = "https://github.com/mechubsec/mecmcp", tag = "v0.38.3" }
-junos-catalog = { version = "3.0.0", git = "https://github.com/mechubsec/rustjunosmcp", tag = "v3.0.0" }
+junos-catalog = { version = "3.0.3", git = "https://github.com/mechubsec/rustjunosmcp", tag = "v3.0.3" }
 
 [profile.release]
 lto = "thin"
