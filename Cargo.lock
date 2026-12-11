@@ -1447,8 +1447,8 @@ dependencies = [
 
 [[package]]
 name = "junos-catalog"
-version = "3.0.0"
-source = "git+https://github.com/mechubsec/rustjunosmcp?tag=v3.0.0#c30dacd0e2516a937d1e628186e1f2e35ede48e1"
+version = "3.0.3"
+source = "git+https://github.com/mechubsec/rustjunosmcp?tag=v3.0.3#7251814696edde2a0907fa86c7779c130e9f3fd9"
 dependencies = [
  "flate2",
  "serde",
