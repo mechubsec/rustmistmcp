@@ -10,6 +10,12 @@ visible rather than looking like those versions never existed.
 
 ## [Unreleased]
 
+## [0.6.3] - 2026-12-11
+
+### Changed
+
+- Dependency and CI maintenance only: serde_json yank bump, rustls 0.23.48 (ring provider deprecation allowed, tracked in #259), jsonschema 0.65.0, junos-catalog pinned at 3.0.3, base image and GitHub Actions bumps, gitleaks allowlist for vendor OpenAPI examples. No behaviour change.
+
 ## [0.6.2] - 2026-12-07
 
 ### Security
