@@ -1,3 +1,5 @@
+// rustls 0.23.48 deprecates the ring provider; aws-lc-rs switch tracked in #259
+#![allow(deprecated)]
 //! End-to-end test proving HttpMistClient is reachable through the server.
 
 use axum::{

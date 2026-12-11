@@ -1,3 +1,5 @@
+// rustls 0.23.48 deprecates the ring provider; aws-lc-rs switch tracked in #259
+#![allow(deprecated)]
 //! A failed SIGHUP audit reopen must not take down the server.
 //!
 //! Modeled on `sighup_reopens_audit_log.rs`, but the rotator here leaves the

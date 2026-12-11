@@ -1,3 +1,5 @@
+// rustls 0.23.48 deprecates the ring provider; aws-lc-rs switch tracked in #259
+#![allow(deprecated)]
 //! HTTP-level proof that a continuation cursor advances the Mist request
 //! instead of re-fetching page 1.
 //!

@@ -1,3 +1,5 @@
+// rustls 0.23.48 deprecates the ring provider; aws-lc-rs switch tracked in #259
+#![allow(deprecated)]
 //! MEC-408: the human-approver gate over HTTP.
 //!
 //! A change set must not be committable until a human approver echoes back
