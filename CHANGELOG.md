@@ -14,6 +14,10 @@ visible rather than looking like those versions never existed.
 
 - TLS crypto provider switched from ring to aws-lc-rs; TLS now offers the X25519MLKEM768 hybrid post-quantum key exchange by default (#259).
 
+### Documentation
+
+- README: `Install with your agent` prompt and `guides/agent-install.md` (verified, user-approved install steps for an AI agent).
+
 ## [0.6.3] - 2026-12-11
 
 ### Changed

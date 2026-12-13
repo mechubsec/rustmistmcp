@@ -206,6 +206,20 @@ streamable-http for anything shared or remote.
 - For clients with a small tool budget, add `"--tool-mode", "compact"` to
   `args` (see "Tool listing mode").
 
+## Install with your agent
+
+Paste this into Claude Code, Codex, Hermes or another coding agent. It follows
+[guides/agent-install.md](guides/agent-install.md) from the latest release tag,
+verifies the release, and asks before it runs anything:
+
+```text
+Install rustmistmcp from https://github.com/mechubsec/rustmistmcp by following guides/agent-install.md in its latest release tag. Verify the release before installing, ask me where to run it, which Mist orgs and sites it can reach and what access it gets, and show me every command before you run it.
+```
+
+The agent never needs a secret in chat: you write the Mist API token and
+config files yourself. The latest tag may predate the guide until the next
+release; if so, point the agent at the guide on `main`.
+
 ## Pre-release packaging and deployment boundary
 
 The checked-in Docker, archive, systemd, and LXC assets are **pre-release
