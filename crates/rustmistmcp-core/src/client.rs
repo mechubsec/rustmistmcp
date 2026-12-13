@@ -695,8 +695,6 @@ pub enum HttpMistClientError {
     ClientConstruction,
 }
 
-// rustls 0.23.48 deprecates the ring provider; aws-lc-rs switch tracked in #259
-#[allow(deprecated)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -768,7 +766,7 @@ mod tests {
 
     #[test]
     fn http_client_builds_correct_url_with_path_parameters() {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
         let client = HttpMistClient::from_test_parts(
             Url::parse("https://api.mist.com/").expect("url"),
@@ -787,7 +785,7 @@ mod tests {
     }
 
     fn build_url_for_org_id(org_id: &str) -> Result<Url, MistError> {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let client = HttpMistClient::from_test_parts(
             Url::parse("https://api.mist.com/").expect("url"),
             TEST_TOKEN.to_owned(),
@@ -819,7 +817,7 @@ mod tests {
 
     #[test]
     fn build_url_refuses_a_missing_path_placeholder() {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let client = HttpMistClient::from_test_parts(
             Url::parse("https://api.mist.com/").expect("url"),
             TEST_TOKEN.to_owned(),
@@ -832,7 +830,7 @@ mod tests {
 
     #[test]
     fn build_url_refuses_unknown_path_parameter() {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let client = HttpMistClient::from_test_parts(
             Url::parse("https://api.mist.com/").expect("url"),
             TEST_TOKEN.to_owned(),
@@ -849,7 +847,7 @@ mod tests {
 
     #[test]
     fn http_client_builds_url_with_query_parameters() {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
         let client = HttpMistClient::from_test_parts(
             Url::parse("https://api.mist.com/").expect("url"),
@@ -873,7 +871,7 @@ mod tests {
 
     #[test]
     fn build_url_threads_the_cursor_value_into_the_next_request() {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
         let client = HttpMistClient::from_test_parts(
             Url::parse("https://api.mist.com/").expect("url"),
@@ -908,7 +906,7 @@ mod tests {
 
     #[test]
     fn derive_next_cursor_extracts_search_after_from_the_next_url() {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
         let client = HttpMistClient::from_test_parts(
             Url::parse("https://api.mist.com/").expect("url"),
@@ -939,7 +937,7 @@ mod tests {
 
     #[test]
     fn derive_next_cursor_is_none_for_non_paginated_operations() {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
         let client = HttpMistClient::from_test_parts(
             Url::parse("https://api.mist.com/").expect("url"),
@@ -959,7 +957,7 @@ mod tests {
 
     #[test]
     fn derive_next_cursor_advances_page_limit_operations_from_headers() {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
         let client = HttpMistClient::from_test_parts(
             Url::parse("https://api.mist.com/").expect("url"),
@@ -998,7 +996,7 @@ mod tests {
 
     #[test]
     fn derive_next_cursor_refuses_a_zero_page_limit_instead_of_looping_forever() {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
         let client = HttpMistClient::from_test_parts(
             Url::parse("https://api.mist.com/").expect("url"),
@@ -1022,7 +1020,7 @@ mod tests {
 
     #[test]
     fn derive_next_cursor_does_not_overflow_on_a_maximal_page_number() {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
         let client = HttpMistClient::from_test_parts(
             Url::parse("https://api.mist.com/").expect("url"),
@@ -1057,7 +1055,7 @@ mod tests {
     fn ensure_crypto_provider() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            let _ = rustls::crypto::ring::default_provider().install_default();
+            let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         });
     }
 

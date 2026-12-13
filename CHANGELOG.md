@@ -10,6 +10,10 @@ visible rather than looking like those versions never existed.
 
 ## [Unreleased]
 
+### Changed
+
+- TLS crypto provider switched from ring to aws-lc-rs; TLS now offers the X25519MLKEM768 hybrid post-quantum key exchange by default (#259).
+
 ## [0.6.3] - 2026-12-11
 
 ### Changed

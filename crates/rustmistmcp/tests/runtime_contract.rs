@@ -1,5 +1,3 @@
-// rustls 0.23.48 deprecates the ring provider; aws-lc-rs switch tracked in #259
-#![allow(deprecated)]
 //! Runtime composition contracts for the Mist MCP binary.
 
 use axum::http::StatusCode;
@@ -415,7 +413,7 @@ fn mist_preflight_denies_every_malformed_org_and_site_shape() {
 #[tokio::test]
 async fn authenticated_router_uses_strict_bearer_syntax_and_scope_preflight() {
     // Install crypto provider for reqwest
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
     let dir = tempfile::tempdir().expect("temporary directory");
     let path = dir.path().join("tokens.json");
@@ -535,7 +533,7 @@ async fn authenticated_router_uses_strict_bearer_syntax_and_scope_preflight() {
 #[tokio::test]
 async fn unauthenticated_loopback_http_exposes_only_ordinary_tools_and_denies_restricted_calls() {
     // Install crypto provider for reqwest
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
     let shutdown = tokio_util::sync::CancellationToken::new();
     let plan = build_http_router(

@@ -1,5 +1,3 @@
-// rustls 0.23.48 deprecates the ring provider; aws-lc-rs switch tracked in #259
-#![allow(deprecated)]
 //! MEC-408: the human-approver gate over HTTP.
 //!
 //! A change set must not be committable until a human approver echoes back
@@ -239,7 +237,7 @@ struct Principal {
 /// carries `actor_type: human`, `agent-approver` carries `actor_type: agent`.
 /// Returns `(base_url, client, owner, human, agent)`.
 async fn serve_with_principals() -> (String, reqwest::Client, Principal, Principal, Principal) {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("tokens.json");
