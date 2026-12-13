@@ -10,8 +10,11 @@ visible rather than looking like those versions never existed.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-13
+
 ### Changed
 
+- Bump mecmcp to 0.39.0 (russh 0.66, key-rsa, aws-lc-rs).
 - TLS crypto provider switched from ring to aws-lc-rs; TLS now offers the X25519MLKEM768 hybrid post-quantum key exchange by default (#259).
 
 ### Documentation
