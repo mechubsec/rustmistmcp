@@ -1,5 +1,3 @@
-// rustls 0.23.48 deprecates the ring provider; aws-lc-rs switch tracked in #259
-#![allow(deprecated)]
 //! SIGHUP audit log reopen.
 //!
 //! Verifies that sending SIGHUP to a running server with `--audit-log-file`
@@ -123,7 +121,7 @@ fn wait_for_nonempty(path: &std::path::Path, deadline: Instant) -> String {
 
 #[tokio::test]
 async fn sighup_reopens_audit_log_after_rename() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
     let dir = tempfile::tempdir().expect("temporary directory");
     let audit_path = dir.path().join("audit.jsonl");

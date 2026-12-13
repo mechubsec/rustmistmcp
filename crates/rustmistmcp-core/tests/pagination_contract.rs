@@ -1,5 +1,3 @@
-// rustls 0.23.48 deprecates the ring provider; aws-lc-rs switch tracked in #259
-#![allow(deprecated)]
 //! HTTP-level proof that a continuation cursor advances the Mist request
 //! instead of re-fetching page 1.
 //!
@@ -33,7 +31,7 @@ fn tls_material() -> (String, rustls::ServerConfig) {
     let cert_pem = cert.pem();
     let key_der = rustls::pki_types::PrivatePkcs8KeyDer::from(key_pair.serialize_der()).into();
 
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let mut server_config = rustls::ServerConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .expect("protocol versions")
@@ -104,7 +102,7 @@ async fn bind_local() -> (tokio::net::TcpListener, u16) {
 fn ensure_crypto_provider() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     });
 }
 

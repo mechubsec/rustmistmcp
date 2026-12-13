@@ -43,7 +43,7 @@ rcgen = "0.14"
 rustls.workspace = true
 rustmistmcp-core = { path = ".", features = ["test-util"] }
 tempfile = "3"
-tokio-rustls = { version = "0.26", default-features = false, features = ["logging", "tls12", "ring"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["logging", "tls12", "aws_lc_rs"] }
 toml = "1.1"
 tower.workspace = true
 

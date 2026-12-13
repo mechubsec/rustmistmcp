@@ -1,5 +1,3 @@
-// rustls 0.23.48 deprecates the ring provider; aws-lc-rs switch tracked in #259
-#![allow(deprecated)]
 //! End-to-end test proving HttpMistClient is reachable through the server.
 
 use axum::{
@@ -45,7 +43,7 @@ async fn mock_get_org(
 #[tokio::test]
 async fn tool_call_reaches_http_client_and_sends_correct_auth_header() {
     // Install crypto provider for mecmcp-http
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
     // Stand up mock Mist API server
     let mock_api = Router::new().route("/api/v1/orgs/{org_id}", get(mock_get_org));
@@ -384,7 +382,7 @@ async fn from_config_constructs_a_real_client_not_the_blocked_stub() {
     // The consumer installs the crypto provider (mecmcp decision D4); without
     // one, HttpClient construction fails and this test cannot tell a real client
     // from the stub.
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
     let dir = TempDir::new().expect("tempdir");
     let credential_file = dir.path().join("token");

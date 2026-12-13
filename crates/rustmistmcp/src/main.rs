@@ -68,9 +68,7 @@ async fn main() -> Result<()> {
     //
     // `install_default` errors if a provider is already set; that is a benign
     // race with anything else in-process, so it is deliberately ignored.
-    // rustls 0.23.48 deprecates the ring provider; tracked in #259
-    #[allow(deprecated)]
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
     // Resolve before the mode pass so a legacy `/etc` store is the file that
     // gets checked, not the canonical path that is not there yet. Stdio never
@@ -108,9 +106,7 @@ async fn main() -> Result<()> {
                 run_id = %evidence_config.run_id,
                 "SSDF evidence pipeline enabled"
             );
-            // rustls 0.23.48 deprecates the ring provider; tracked in #259
-            #[allow(deprecated)]
-            let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
+            let provider = std::sync::Arc::new(rustls::crypto::aws_lc_rs::default_provider());
             let transport = std::sync::Arc::new(
                 mecmcp_transport::evidence_transport::EvidenceHttpTransport::new(
                     args.shared.evidence.ca_file(),
@@ -655,9 +651,7 @@ fn load_listener_tls(args: &MistCli) -> Result<Option<Arc<rustls::ServerConfig>>
     // The process-global provider is installed in `main`; do not install again —
     // `install_default` returns Err when one is already set, and treating that
     // as fatal would break every TLS start.
-    // rustls 0.23.48 deprecates the ring provider; tracked in #259
-    #[allow(deprecated)]
-    let provider = rustls::crypto::ring::default_provider();
+    let provider = rustls::crypto::aws_lc_rs::default_provider();
     mecmcp_transport::load_tls(cert, key, Arc::new(provider))
         .context("loading listener TLS")
         .map(Some)
