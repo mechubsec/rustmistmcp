@@ -26,7 +26,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       actions: read
-    timeout-minutes: 30
+    timeout-minutes: 70
     steps:
       - name: Locate release.yml run for this tag
         id: run
@@ -38,7 +38,7 @@ jobs:
           set -euo pipefail
           # A release is usually published while the tag's release.yml run is
           # still building, so wait for it instead of failing straight away.
-          for _ in $(seq 1 50); do
+          for _ in $(seq 1 120); do
             read -r run_id status conclusion < <(gh run list --repo "$REPO" --workflow release.yml \
               --branch "$TAG" --event push --limit 1 --json databaseId,status,conclusion \
               --jq '.[0] | "\(.databaseId) \(.status) \(.conclusion)"') || true
@@ -52,7 +52,7 @@ jobs:
             fi
             sleep 30
           done
-          echo "release.yml run for tag $TAG did not complete within 25 minutes" >&2
+          echo "release.yml run for tag $TAG did not complete within 60 minutes" >&2
           exit 1
 
       - name: Download archive artifact
