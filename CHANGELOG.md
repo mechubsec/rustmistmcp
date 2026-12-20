@@ -10,6 +10,14 @@ visible rather than looking like those versions never existed.
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-20
+
+### Changed
+
+- Bump junos-catalog to v3.2.1. `plan_mist_change` checks raw Junos lines in `additional_config_cmds` against this catalog, so lines using keyword-less `as-number`, `ipaddr`, `pool-name` or `source` values are no longer wrongly flagged as unknown paths (rustjunosmcp #771).
+- Dependency updates: jsonschema 0.66, rustls 0.23.49 and other minor/patch bumps; GitHub Actions bumps.
+- CI: `release-sign-tarball` waits up to 60 minutes for `release.yml` (#267).
+
 ## [0.7.0] - 2026-12-13
 
 ### Changed
