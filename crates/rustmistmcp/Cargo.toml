@@ -53,6 +53,7 @@ rustmistmcp-core = { version = "0.7.1", path = "../rustmistmcp-core", features =
 # moved test_harness and test_client behind this feature and dropped their
 # `ureq` dependency from the normal (non-test-util) dependency graph.
 mecmcp-transport = { workspace = true, features = ["test-util"] }
+rcgen = "0.14"
 reqwest.workspace = true
 rmcp = { workspace = true, features = ["client"] }
 tempfile = "3"

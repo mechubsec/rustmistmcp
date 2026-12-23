@@ -2446,6 +2446,7 @@ dependencies = [
  "mecmcp-secret",
  "mecmcp-server",
  "mecmcp-transport",
+ "rcgen",
  "reqwest",
  "rmcp",
  "rustix",
