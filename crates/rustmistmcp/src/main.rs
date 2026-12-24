@@ -644,6 +644,7 @@ fn warn_about_stale_secrets(live_path: &std::path::Path) {
     }
 }
 
+/// Load the listener certificate and reload it on every SIGHUP.
 fn load_listener_tls(args: &MistCli) -> Result<Option<Arc<rustls::ServerConfig>>> {
     let (Some(cert), Some(key)) = (&args.shared.tls_cert, &args.shared.tls_key) else {
         return Ok(None);
@@ -652,9 +653,18 @@ fn load_listener_tls(args: &MistCli) -> Result<Option<Arc<rustls::ServerConfig>>
     // `install_default` returns Err when one is already set, and treating that
     // as fatal would break every TLS start.
     let provider = rustls::crypto::aws_lc_rs::default_provider();
-    mecmcp_transport::load_tls(cert, key, Arc::new(provider))
-        .context("loading listener TLS")
-        .map(Some)
+    let (tls, reloader) =
+        mecmcp_transport::load_tls_reloadable(cert, key, None, Arc::new(provider))
+            .context("loading listener TLS")?;
+    // Its own SIGHUP listener, so it runs whatever else is configured to reload.
+    mecmcp_runtime::signals::install_hup_handler(move || match reloader.reload() {
+        Ok(()) => tracing::info!("listener TLS certificate reloaded"),
+        Err(error) => {
+            tracing::error!(%error, "listener TLS certificate reload failed; keeping the previous one");
+        }
+    })
+    .context("installing the listener TLS reload handler")?;
+    Ok(Some(tls))
 }
 
 #[cfg(test)]
@@ -1077,5 +1087,108 @@ mod startup_credential_tests {
             !message.contains("mist.json"),
             "an acceptable profile must not be named, got {message}"
         );
+    }
+
+    /// SIGHUP serves a renewed listener certificate without a restart. A unit
+    /// test because starting the binary calls the live Mist API to discover sites.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn sighup_serves_the_renewed_certificate() {
+        use rustls::pki_types::{CertificateDer, ServerName};
+        use std::io::Write as _;
+        use std::os::unix::fs::PermissionsExt as _;
+        use std::time::Instant;
+        use std::{fs, path::Path, sync::Arc, time::Duration};
+
+        type Issued = rcgen::CertifiedKey<rcgen::KeyPair>;
+        let write_private = |path: &Path, contents: &str| {
+            fs::write(path, contents).unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
+        };
+        let write_pair = |dir: &Path, issued: &Issued| {
+            write_private(&dir.join("cert.pem"), &issued.cert.pem());
+            write_private(&dir.join("key.pem"), &issued.signing_key.serialize_pem());
+        };
+        let provider = || Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+        let issue = || rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
+        let (first, second) = (issue(), issue());
+        let dir = tempfile::tempdir().unwrap();
+        write_pair(dir.path(), &first);
+
+        // Stands in for the other SIGHUP handlers, so the signal never kills the
+        // process and only the TLS reload is under test.
+        mecmcp_runtime::signals::install_hup_handler(|| {}).unwrap();
+        let args = <super::MistCli as clap::Parser>::parse_from([
+            "rustmistmcp".as_ref(),
+            "--tls-cert".as_ref(),
+            dir.path().join("cert.pem").as_os_str(),
+            "--tls-key".as_ref(),
+            dir.path().join("key.pem").as_os_str(),
+        ]);
+        let tls = super::load_listener_tls(&args).unwrap().unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        // Handshake-only server on the config the loader returned.
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { return };
+                let Ok(mut conn) = rustls::ServerConnection::new(tls.clone()) else {
+                    return;
+                };
+                while conn.is_handshaking() && conn.complete_io(&mut stream).is_ok() {}
+                let _ = stream.flush();
+            }
+        });
+
+        // A fresh config per dial, so no handshake resumes an earlier session.
+        let served_certificate = |trusted: &[&Issued]| -> Option<CertificateDer<'static>> {
+            let mut roots = rustls::RootCertStore::empty();
+            for issued in trusted {
+                roots.add(issued.cert.der().clone()).unwrap();
+            }
+            let config = rustls::ClientConfig::builder_with_provider(provider())
+                .with_safe_default_protocol_versions()
+                .unwrap()
+                .with_root_certificates(roots)
+                .with_no_client_auth();
+            let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).ok()?;
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut tls = rustls::ClientConnection::new(
+                Arc::new(config),
+                ServerName::try_from("localhost").unwrap(),
+            )
+            .unwrap();
+            while tls.is_handshaking() {
+                tls.complete_io(&mut stream).ok()?;
+            }
+            Some(tls.peer_certificates()?[0].clone().into_owned())
+        };
+        let wait_for = |expected: &Issued| {
+            let deadline = Instant::now() + Duration::from_secs(15);
+            loop {
+                let served = served_certificate(&[&first, &second]);
+                if served.as_ref() == Some(expected.cert.der()) {
+                    return;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "expected certificate never served; last handshake succeeded: {}",
+                    served.is_some()
+                );
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        };
+
+        wait_for(&first);
+        write_pair(dir.path(), &second);
+        assert_eq!(
+            served_certificate(&[&first, &second]).as_ref(),
+            Some(first.cert.der()),
+            "replacing the files alone must change nothing"
+        );
+        rustix::process::kill_process(rustix::process::getpid(), rustix::process::Signal::HUP)
+            .expect("kill(SIGHUP)");
+        wait_for(&second);
     }
 }

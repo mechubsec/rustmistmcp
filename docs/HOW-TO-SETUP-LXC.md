@@ -284,7 +284,8 @@ non-disposable deployment — use `--tls-cert` and `--tls-key` with `https://`
 origins for production or any rig that leaves the lab. The origin scheme must
 match the server's TLS configuration: plaintext uses `http://` origins; HTTPS
 requires `https://` origins — browsers block HTTPS→HTTP calls as active mixed
-content.
+content. After renewing the `--tls-cert`/`--tls-key` pair, send the service a
+SIGHUP; no restart is needed.
 
 A non-loopback `--host` requires at least one `--allowed-origin` to start,
 even if no browser clients exist yet. The drop-ins above use documentation

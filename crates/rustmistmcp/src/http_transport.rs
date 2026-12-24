@@ -201,9 +201,10 @@ pub fn build_http_router(
 /// Install the shared Unix SIGHUP hook for token snapshots only.
 ///
 /// A failed parse retains the last verified snapshot. Mist configuration,
-/// credentials, clients, listener addresses, and TLS are immutable for the
+/// credentials, clients, and listener addresses are immutable for the
 /// process lifetime and require restart. The audit sink is reopened
-/// independently on the same signal — see [`install_audit_reopen_handler`].
+/// independently on the same signal — see [`install_audit_reopen_handler`] —
+/// and so is the listener TLS certificate (see `load_listener_tls` in `main.rs`).
 ///
 /// # Errors
 ///

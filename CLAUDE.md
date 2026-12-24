@@ -5,8 +5,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## What this repo is
 
 `rustmistmcp` is an MCP server for the **HPE Juniper Mist cloud**. It has a Rust
-workspace, pre-release packaging, and — since `mecmcp#90` closed — a real
-outbound `HttpMistClient` wired into the production path.
+workspace, pre-release packaging, and an outbound `HttpMistClient` on the production path.
 
 **It has reached a live tenant.** A lab deployment runs as LXC **952** on
 **pve2** (hostname still `rustmistmcp-610`, `192.0.2.212`), and on 2026-08-10
@@ -41,7 +40,7 @@ manager, runtime fetcher, or extra executables. The LXC target is unprivileged
 Debian 13 with `nesting=1`; never contact Proxmox, Mist, VMID 612, or VMID 613
 from packaging work.
 
-Task 7's shared CLI is checked in. Packaging uses `--device-mapping
+Packaging uses `--device-mapping
 /etc/rustmistmcp/mist.json`, `--transport streamable-http`, loopback
 `--host 127.0.0.1`, `--port 30030`, the absolute `--tokens-file`, and exact
 audit flags. Systemd uses journald; OCI emits JSON audit to stderr and must not
@@ -75,9 +74,9 @@ across the mechub MCP server family. The split is not negotiable:
 
 If you are about to write generic auth, transport, rate-limiting, or
 change-control code in this repo, stop — it belongs in `mecmcp`. The extraction
-is well past its early stage: fourteen crates exist as of `mecmcp` v0.8.8, and
-every one of them is pinned here to a single immutable revision so extension
-`TypeId`s cannot diverge inside one server process. Bump all ten pins together
+is well past its early stage: every `mecmcp-*` crate used here is pinned to the
+same git tag (see `Cargo.toml`) so extension
+`TypeId`s cannot diverge inside one server process. Bump all pins together
 or not at all. `PLAN.md` and `ANALYSIS.md` upstream describe what lands when.
 
 Sibling reference implementations for the *shape* of a mechub MCP server:
@@ -85,8 +84,7 @@ Sibling reference implementations for the *shape* of a mechub MCP server:
 `~/Projects/rust-panosmcp` (HTTPS XML-API, change-control lifecycle). Mist is
 closest to the PAN-OS repo — an HTTPS API against a remote control plane — so
 prefer its structure when adding the client and tool layers. `~/Projects/rustsdcmcp`
-(Security Director Cloud) is the nearest sibling in kind: also a cloud
-management plane, also at scaffold stage.
+(Security Director Cloud) is the nearest sibling in kind: also a cloud management plane.
 
 ## Cloud control plane, not device plane
 
