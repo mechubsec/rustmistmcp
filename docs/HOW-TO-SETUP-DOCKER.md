@@ -176,8 +176,8 @@ Pin the image by immutable digest rather than a mutable tag. Pull the image
 and capture its digest (RepoDigests is empty until the image is pulled):
 
 ```bash
-docker pull ghcr.io/mechubsec/rustmistmcp:0.7.1
-image=$(docker inspect ghcr.io/mechubsec/rustmistmcp:0.7.1 \
+docker pull ghcr.io/mechubsec/rustmistmcp:0.8.0
+image=$(docker inspect ghcr.io/mechubsec/rustmistmcp:0.8.0 \
     --format='{{index .RepoDigests 0}}')
 ```
 
