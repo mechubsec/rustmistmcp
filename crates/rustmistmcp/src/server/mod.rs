@@ -107,13 +107,20 @@ where
     T: Serialize,
     E: std::fmt::Display,
 {
+    audited_tool_result_with(audit, result, OutputRedaction::Apply)
+}
+
+fn audited_tool_result_with<T, E>(
+    audit: &mut mecmcp_audit::AuditScope,
+    result: Result<T, E>,
+    redaction: OutputRedaction,
+) -> CallToolResult
+where
+    T: Serialize,
+    E: std::fmt::Display,
+{
     let domain_error = result.as_ref().err().map(ToString::to_string);
-    let output = tool_result(
-        result,
-        ResultFormat::PrettyJson,
-        RESULT_LIMITS,
-        OutputRedaction::Apply,
-    );
+    let output = tool_result(result, ResultFormat::PrettyJson, RESULT_LIMITS, redaction);
     if output.is_error == Some(true) {
         audit.fail(domain_error.unwrap_or_else(|| {
             "successful domain result failed bounded MCP result conversion".to_owned()
@@ -122,6 +129,33 @@ where
         audit.succeed();
     }
     output
+}
+
+/// Refuse to write a merged object that holds the redaction placeholder.
+///
+/// The patch is checked separately, so a placeholder here came from the stored
+/// object: an earlier update destroyed a real value. The places are JSON keys
+/// because redaction masks a value that ends in a word like `psk`.
+fn damaged_object_refusal(merged: &serde_json::Value) -> Option<CallToolResult> {
+    let damaged_fields: BTreeMap<String, &str> = wan_write::placeholder_paths(merged)
+        .into_iter()
+        .map(|path| (path, wan_write::REDACTION_PLACEHOLDER))
+        .collect();
+    if damaged_fields.is_empty() {
+        return None;
+    }
+    let mut refusal = tool_result(
+        Ok::<_, MistCallError>(serde_json::json!({
+            "error": "the stored object holds the redaction placeholder where an earlier \
+                      update probably overwrote real values; supply them in the patch",
+            "damaged_fields": damaged_fields,
+        })),
+        ResultFormat::PrettyJson,
+        RESULT_LIMITS,
+        OutputRedaction::Apply,
+    );
+    refusal.is_error = Some(true);
+    Some(refusal)
 }
 
 type PathValues = BTreeMap<String, String>;
@@ -872,7 +906,17 @@ impl MistHandler {
         }
         let envelope =
             ReadEnvelope::from_response(response, target.as_ref(), budget_remaining, redact_output);
-        audited_tool_result(&mut audit, Ok::<_, MistCallError>(envelope))
+        // `tool_result` redacts again on its own, so skipping only the envelope
+        // pass would still put "[REDACTED]" into the body of the next write.
+        let redaction = if redact_output {
+            OutputRedaction::Apply
+        } else {
+            OutputRedaction::SkipForInternalRead {
+                tool,
+                reason: "internal read for a change set; never returned to the caller",
+            }
+        };
+        audited_tool_result_with(&mut audit, Ok::<_, MistCallError>(envelope), redaction)
     }
 
     async fn dispatch_named<T: Serialize>(
@@ -2861,6 +2905,11 @@ impl MistHandler {
 
         let after = wan_write::merge_patch(&before, &args.patch);
 
+        if let Some(refusal) = damaged_object_refusal(&after) {
+            audit.fail("merged object contains the redaction placeholder");
+            return Ok(refusal);
+        }
+
         // Check any raw Junos lines the patch adds against the Junos catalog.
         let mut junos_warnings: Vec<String> = Vec::new();
         let commands = if matches!(
@@ -3403,6 +3452,12 @@ impl MistHandler {
                 OutputRedaction::Apply,
             ));
         };
+
+        // Again here, for a change set planned before this check existed.
+        if let Some(refusal) = damaged_object_refusal(&after) {
+            audit.fail("planned object contains the redaction placeholder");
+            return Ok(refusal);
+        }
 
         // Determine the verb from the expected fingerprint.
         let is_create = record.expected_candidate_fingerprint == "create";
@@ -5966,3 +6021,6 @@ mod tools_list_cache_tests {
         assert_eq!(listed.cache_scope, None);
     }
 }
+
+#[cfg(test)]
+mod secret_preservation_tests;

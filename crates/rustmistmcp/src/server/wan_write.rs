@@ -133,24 +133,36 @@ pub(crate) const REDACTION_PLACEHOLDER: &str = "[REDACTED]";
 /// redacted value inside a larger string rather than replacing the whole
 /// field, and an equality check would let those reach the write.
 pub(crate) fn reject_redaction_placeholder(patch: &serde_json::Value) -> Result<(), PatchError> {
-    match patch {
-        serde_json::Value::String(value) if value.contains(REDACTION_PLACEHOLDER) => {
-            Err(PatchError::RedactionPlaceholder)
-        }
-        serde_json::Value::Object(map) => {
-            for value in map.values() {
-                reject_redaction_placeholder(value)?;
-            }
-            Ok(())
-        }
-        serde_json::Value::Array(values) => {
-            for value in values {
-                reject_redaction_placeholder(value)?;
-            }
-            Ok(())
-        }
-        _ => Ok(()),
+    if placeholder_paths(patch).is_empty() {
+        Ok(())
+    } else {
+        Err(PatchError::RedactionPlaceholder)
     }
+}
+
+/// Slash-separated paths of every string that contains the placeholder.
+pub(crate) fn placeholder_paths(value: &serde_json::Value) -> Vec<String> {
+    fn walk(value: &serde_json::Value, path: String, found: &mut Vec<String>) {
+        match value {
+            serde_json::Value::String(text) if text.contains(REDACTION_PLACEHOLDER) => {
+                found.push(path);
+            }
+            serde_json::Value::Object(map) => {
+                for (key, value) in map {
+                    walk(value, format!("{path}/{key}"), found);
+                }
+            }
+            serde_json::Value::Array(values) => {
+                for (index, value) in values.iter().enumerate() {
+                    walk(value, format!("{path}/{index}"), found);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut found = Vec::new();
+    walk(value, String::new(), &mut found);
+    found
 }
 
 /// Refuse any patch that touches `mist_configured`, at any depth.

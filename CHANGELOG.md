@@ -10,6 +10,21 @@ visible rather than looking like those versions never existed.
 
 ## [Unreleased]
 
+### Security
+
+- An approved update no longer overwrites the object's stored secrets with the literal
+  `[REDACTED]`. The internal reads behind plan, drift check and verification were redacted
+  before they were merged into the write. Affects updates made with 0.4.0 to 0.8.0; creates
+  and reads are not affected.
+- A secret changed in Mist between plan and apply is now detected as drift.
+- An update is refused when the stored object already holds the literal placeholder, unless
+  the patch supplies the real value. The refusal lists the damaged fields.
+- `plan_digest` and `preview_digest` are salted per plan, so they cannot be used to confirm
+  or search for a stored secret. Two plans for the same change now have different digests.
+
+  The change-set state file (mode 0600) again holds the object as Mist returned it, secrets
+  included, for as long as the change set is kept. Protect it and its backups accordingly.
+
 ## [0.8.0] - 2026-12-25
 
 ### Added
