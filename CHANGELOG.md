@@ -10,6 +10,8 @@ visible rather than looking like those versions never existed.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-25
+
 ### Added
 
 - SIGHUP reloads the listener's TLS certificate and key, so a renewal no longer needs a
@@ -19,6 +21,8 @@ visible rather than looking like those versions never existed.
 ### Changed
 
 - Dependency: mecmcp v0.39.0 -> v0.41.0.
+- Dependency updates: junos-catalog v3.2.2, jsonschema 0.67 and other minor/patch bumps;
+  GitHub Actions and base image bumps.
 
 ## [0.7.1] - 2026-12-20
 
