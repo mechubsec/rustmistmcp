@@ -45,7 +45,7 @@ patch containing `mist_configured`), and any tool not present in
 - Operational and telemetry data returned by read tools: device stats,
   clients, events, alarms, audit logs, SLE, inventory.
 - Change-set state (`changeset-state.json`) — staged and approved mutations
-  awaiting apply.
+  awaiting apply, with the objects as Mist returned them, stored secrets included.
 - Audit records that attribute a call to a token, tool, and target.
 - Integrity of the binary, dependency graph, and release/packaging pipeline.
 

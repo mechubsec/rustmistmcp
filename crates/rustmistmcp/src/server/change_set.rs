@@ -103,6 +103,25 @@ mod tests {
         );
     }
 
+    /// Plans carry a random salt, so comparing two plans cannot show this.
+    #[test]
+    fn plan_digest_covers_the_body_and_the_object_read() {
+        let salt = uuid::Uuid::new_v4().to_string();
+        let plan_digest = |body: serde_json::Value, fingerprint: &str| {
+            let action = salted_action(WanObject::Network, &body, &salt);
+            digest::change_set_digest("owner", "network/x", fingerprint, &[&action])
+                .expect("digest")
+        };
+        let body = || serde_json::json!({"vlan_id": 10});
+        let baseline = plan_digest(body(), "sha256:a");
+        assert_eq!(baseline, plan_digest(body(), "sha256:a"));
+        assert_ne!(
+            baseline,
+            plan_digest(serde_json::json!({"vlan_id": 99}), "sha256:a")
+        );
+        assert_ne!(baseline, plan_digest(body(), "sha256:b"));
+    }
+
     #[test]
     fn creates_share_one_key_per_object_type() {
         assert_eq!(object_key(WanObject::Service, None), "service/new");
@@ -117,12 +136,37 @@ pub(crate) struct StagedPlan {
     pub change_set_id: String,
     /// Digest binding owner, object, `before` fingerprint and the action.
     pub plan_digest: String,
-    /// Digest over the exact body apply will send.
+    /// Salted digest over the exact body apply will send.
     pub preview_digest: String,
     /// The object as read, or `Value::Null` for a create.
     pub before: serde_json::Value,
     /// The merged body apply will send.
     pub after: serde_json::Value,
+}
+
+/// The stored action, which the plan digest covers.
+fn salted_action(object: WanObject, after: &serde_json::Value, salt: &str) -> serde_json::Value {
+    serde_json::json!({
+        "object": match object {
+            WanObject::Network => "network",
+            WanObject::Service => "service",
+            WanObject::ServicePolicy => "servicepolicy",
+            WanObject::GatewayTemplate => "gatewaytemplate",
+            WanObject::DeviceProfile => "deviceprofile",
+        },
+        "body": after,
+        "salt": salt,
+    })
+}
+
+/// 32 random bytes as hex.
+fn random_hex() -> Result<String, CoordinatorError> {
+    let mut bytes = [0u8; 32];
+    // getrandom 0.3 renamed `getrandom()` to `fill()`. Same system CSPRNG,
+    // same error-on-partial-read contract — which matters here, because a
+    // change-set id that is not unpredictable is a forgeable handle.
+    getrandom::fill(&mut bytes).map_err(|error| CoordinatorError::new("id", error.to_string()))?;
+    Ok(hex::encode(bytes))
 }
 
 /// Stage a change set from owner, object, before state, and merged after.
@@ -157,27 +201,14 @@ pub(crate) async fn stage_plan(
     };
 
     // Generate change-set ID.
-    let change_set_id = {
-        let mut id_bytes = [0u8; 32];
-        // getrandom 0.3 renamed `getrandom()` to `fill()`. Same system CSPRNG,
-        // same error-on-partial-read contract — which matters here, because a
-        // change-set id that is not unpredictable is a forgeable handle.
-        getrandom::fill(&mut id_bytes)
-            .map_err(|error| CoordinatorError::new("id", error.to_string()))?;
-        hex::encode(id_bytes)
-    };
+    let change_set_id = random_hex()?;
+    // Both digests below cover stored secrets and are returned to callers who
+    // see those redacted. The salt stops a caller from confirming a guess; it
+    // must stay in the stored action and never be returned.
+    let salt = random_hex()?;
 
     let device = object_key(object, object_id);
-    let action = serde_json::json!({
-        "object": match object {
-            WanObject::Network => "network",
-            WanObject::Service => "service",
-            WanObject::ServicePolicy => "servicepolicy",
-            WanObject::GatewayTemplate => "gatewaytemplate",
-            WanObject::DeviceProfile => "deviceprofile",
-        },
-        "body": &after,
-    });
+    let action = salted_action(object, &after, &salt);
 
     let plan_digest = digest::change_set_digest(&owner, &device, &fingerprint, &[&action])
         .map_err(|error| CoordinatorError::new("digest", error.to_string()))?;
@@ -185,7 +216,7 @@ pub(crate) async fn stage_plan(
     let preview_digest = {
         let preview_body = serde_json::to_string(&after)
             .map_err(|error| CoordinatorError::new("preview", error.to_string()))?;
-        digest::preview_digest(&preview_body)
+        digest::preview_digest(&format!("{salt}:{preview_body}"))
     };
 
     // Calculate expiration time (1 hour from now by default)

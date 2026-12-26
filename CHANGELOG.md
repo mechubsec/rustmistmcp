@@ -10,6 +10,35 @@ visible rather than looking like those versions never existed.
 
 ## [Unreleased]
 
+### Security
+
+- An update no longer replaces the object's stored secrets with the literal `[REDACTED]` in the
+  body it sends. The internal reads behind plan, drift check and verification were redacted
+  before they were merged. This affects updates planned with 0.4.0 to 0.8.0; creates and reads
+  are not affected. Those releases also had the `Content-Type` bug below, so their updates
+  probably never changed anything in Mist.
+- A secret changed in Mist between plan and apply is now detected as drift.
+- An update is refused when the stored object already holds the literal placeholder, unless
+  the patch supplies the real value. The refusal lists the fields. To look for such objects
+  yourself, use the Mist portal or API: this server shows real secrets as `[REDACTED]` too.
+- `plan_digest` and `preview_digest` are salted per plan, so they cannot be used to confirm
+  or search for a stored secret. Two plans for the same change now have different digests.
+
+  The change-set state file (mode 0600) again holds the object as Mist returned it, secrets
+  included, for as long as the change set is kept. Protect it and its backups accordingly.
+
+### Fixed
+
+- Creates and updates now send `Content-Type: application/json`. No earlier release did, and
+  in a live test Mist did not apply an update without it. **Approved changes that used to end
+  as `failed` now take effect.**
+- `apply_mist_change_set` checks the HTTP status Mist returns. A write that Mist refuses is
+  reported with its status or cause, and a server error or lost reply as an unknown outcome.
+- A write that landed is no longer reported as `failed` because Mist changed `modified_time`.
+  When a write did not land, `unverified_fields` names the fields that differ.
+- A pending change whose stored copy holds `[REDACTED]`, planned with an affected release, is
+  refused at apply and settled as `failed`. Plan it again.
+
 ## [0.8.0] - 2026-12-25
 
 ### Added

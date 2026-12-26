@@ -561,7 +561,10 @@ impl MistClient for HttpMistClient {
                 .secret_header("Authorization", &auth_secret)
                 .map_err(|_| MistError::Service("failed to set auth header".to_owned()))?;
             if let Some(body_bytes) = &body_bytes {
-                http_request = http_request.body(body_bytes.clone());
+                http_request = http_request
+                    .header("Content-Type", "application/json")
+                    .map_err(|_| MistError::Service("failed to set content type".to_owned()))?
+                    .body(body_bytes.clone());
             }
 
             let response = self
@@ -1084,7 +1087,7 @@ mod tests {
         (cert_pem, server_config)
     }
 
-    async fn read_request_head<S>(stream: &mut S)
+    async fn read_request_head<S>(stream: &mut S) -> String
     where
         S: tokio::io::AsyncRead + Unpin,
     {
@@ -1094,9 +1097,10 @@ mod tests {
         while stream.read_exact(&mut byte).await.is_ok() {
             seen.push(byte[0]);
             if seen.ends_with(b"\r\n\r\n") {
-                return;
+                break;
             }
         }
+        String::from_utf8_lossy(&seen).into_owned()
     }
 
     /// Serve one canned raw HTTP/1.1 response per accepted TLS connection, in
@@ -1115,9 +1119,10 @@ mod tests {
         listener: tokio::net::TcpListener,
         server_config: rustls::ServerConfig,
         responses: Vec<String>,
-    ) {
+    ) -> tokio::sync::mpsc::UnboundedReceiver<String> {
         use tokio::io::AsyncWriteExt;
 
+        let (heads, received) = tokio::sync::mpsc::unbounded_channel();
         let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(server_config));
         tokio::spawn(async move {
             for response in responses {
@@ -1127,11 +1132,12 @@ mod tests {
                 let Ok(mut tls) = acceptor.accept(stream).await else {
                     return;
                 };
-                read_request_head(&mut tls).await;
+                let _ = heads.send(read_request_head(&mut tls).await);
                 let _ = tls.write_all(response.as_bytes()).await;
                 let _ = tls.flush().await;
             }
         });
+        received
     }
 
     fn ok_org_response() -> String {
@@ -1147,6 +1153,34 @@ mod tests {
         format!(
             "HTTP/1.1 429 Too Many Requests\r\nRetry-After: {retry_after_secs}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
         )
+    }
+
+    /// Without it Mist does not read the body as JSON.
+    #[tokio::test]
+    async fn a_write_declares_its_json_body() {
+        let (cert_pem, server_config) = tls_material();
+        let (listener, port) = bind_local().await;
+        let mut heads = serve_https(listener, server_config, vec![ok_org_response()]);
+        let client = HttpMistClient::from_test_parts_with_config(
+            Url::parse(&format!("https://localhost:{port}")).expect("url"),
+            TEST_TOKEN.to_owned(),
+            test_catalog(),
+            HttpMistClientConfig::default(),
+            vec![cert_pem],
+        );
+        let mut request = org_request();
+        request.operation_id = "createOrgGatewayTemplate".to_owned();
+        request.json = Some(serde_json::json!({"name": "branch"}));
+
+        client.execute(request).await.expect("write");
+
+        let head = heads.recv().await.expect("request head").to_lowercase();
+        assert!(head.starts_with("post "), "{head}");
+        assert_eq!(
+            head.matches("content-type: application/json\r\n").count(),
+            1,
+            "{head}"
+        );
     }
 
     #[tokio::test]

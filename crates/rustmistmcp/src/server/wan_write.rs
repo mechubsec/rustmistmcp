@@ -133,24 +133,36 @@ pub(crate) const REDACTION_PLACEHOLDER: &str = "[REDACTED]";
 /// redacted value inside a larger string rather than replacing the whole
 /// field, and an equality check would let those reach the write.
 pub(crate) fn reject_redaction_placeholder(patch: &serde_json::Value) -> Result<(), PatchError> {
-    match patch {
-        serde_json::Value::String(value) if value.contains(REDACTION_PLACEHOLDER) => {
-            Err(PatchError::RedactionPlaceholder)
-        }
-        serde_json::Value::Object(map) => {
-            for value in map.values() {
-                reject_redaction_placeholder(value)?;
-            }
-            Ok(())
-        }
-        serde_json::Value::Array(values) => {
-            for value in values {
-                reject_redaction_placeholder(value)?;
-            }
-            Ok(())
-        }
-        _ => Ok(()),
+    if placeholder_paths(patch).is_empty() {
+        Ok(())
+    } else {
+        Err(PatchError::RedactionPlaceholder)
     }
+}
+
+/// Slash-separated paths of every string that contains the placeholder.
+pub(crate) fn placeholder_paths(value: &serde_json::Value) -> Vec<String> {
+    fn walk(value: &serde_json::Value, path: String, found: &mut Vec<String>) {
+        match value {
+            serde_json::Value::String(text) if text.contains(REDACTION_PLACEHOLDER) => {
+                found.push(path);
+            }
+            serde_json::Value::Object(map) => {
+                for (key, value) in map {
+                    walk(value, format!("{path}/{key}"), found);
+                }
+            }
+            serde_json::Value::Array(values) => {
+                for (index, value) in values.iter().enumerate() {
+                    walk(value, format!("{path}/{index}"), found);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut found = Vec::new();
+    walk(value, String::new(), &mut found);
+    found
 }
 
 /// Refuse any patch that touches `mist_configured`, at any depth.
@@ -211,6 +223,57 @@ pub(crate) fn merge_patch(
         }
     }
     serde_json::Value::Object(merged)
+}
+
+/// Paths where the object read back after a write differs from the plan.
+///
+/// Empty means the write landed. Fields Mist added are allowed, and
+/// `modified_time` is ignored, because Mist sets it on every write. A field the
+/// plan removed must be gone.
+pub(crate) fn unlanded_paths(
+    before: &serde_json::Value,
+    after: &serde_json::Value,
+    read_back: &serde_json::Value,
+) -> Vec<String> {
+    fn walk(
+        before: Option<&serde_json::Value>,
+        after: &serde_json::Value,
+        read_back: &serde_json::Value,
+        path: &str,
+        found: &mut Vec<String>,
+    ) {
+        let (Some(after_map), Some(read_map)) = (after.as_object(), read_back.as_object()) else {
+            if after != read_back {
+                found.push(path.to_owned());
+            }
+            return;
+        };
+        let before_map = before.and_then(serde_json::Value::as_object);
+        for (key, value) in after_map {
+            let field = format!("{path}/{key}");
+            if field == "/modified_time" {
+                continue;
+            }
+            match read_map.get(key) {
+                Some(read) => walk(
+                    before_map.and_then(|map| map.get(key)),
+                    value,
+                    read,
+                    &field,
+                    found,
+                ),
+                None => found.push(field),
+            }
+        }
+        for key in before_map.into_iter().flat_map(serde_json::Map::keys) {
+            if !after_map.contains_key(key) && read_map.contains_key(key) {
+                found.push(format!("{path}/{key}"));
+            }
+        }
+    }
+    let mut found = Vec::new();
+    walk(Some(before), after, read_back, "", &mut found);
+    found
 }
 
 #[cfg(test)]
@@ -289,6 +352,30 @@ mod tests {
         assert_eq!(
             merge_patch(&before, &patch),
             json!({"name": "branch", "vlan_id": 20, "subnet": "10.0.0.0/24"})
+        );
+    }
+
+    #[test]
+    fn unlanded_paths_reports_only_what_differs_from_the_plan() {
+        let before = json!({"name": "a", "note": "x", "ip": {"mode": "dhcp", "mtu": 1500}, "modified_time": 1});
+        let after = json!({"name": "b", "ip": {"mode": "static"}, "modified_time": 1});
+
+        let landed = json!({"id": "1", "name": "b", "ip": {"mode": "static", "vrf": "x"}, "modified_time": 2});
+        assert!(unlanded_paths(&before, &after, &landed).is_empty());
+
+        assert_eq!(
+            unlanded_paths(&before, &after, &before),
+            ["/name", "/ip/mode", "/ip/mtu", "/note"]
+        );
+        assert_eq!(
+            unlanded_paths(&before, &after, &json!({"name": "b"})),
+            ["/ip"]
+        );
+        // Only Mist's own top-level stamp is ignored.
+        let nested = json!({"ip": {"modified_time": 1}});
+        assert_eq!(
+            unlanded_paths(&json!(null), &nested, &json!({"ip": {"modified_time": 2}})),
+            ["/ip/modified_time"]
         );
     }
 

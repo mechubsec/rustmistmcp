@@ -107,13 +107,20 @@ where
     T: Serialize,
     E: std::fmt::Display,
 {
+    audited_tool_result_with(audit, result, OutputRedaction::Apply)
+}
+
+fn audited_tool_result_with<T, E>(
+    audit: &mut mecmcp_audit::AuditScope,
+    result: Result<T, E>,
+    redaction: OutputRedaction,
+) -> CallToolResult
+where
+    T: Serialize,
+    E: std::fmt::Display,
+{
     let domain_error = result.as_ref().err().map(ToString::to_string);
-    let output = tool_result(
-        result,
-        ResultFormat::PrettyJson,
-        RESULT_LIMITS,
-        OutputRedaction::Apply,
-    );
+    let output = tool_result(result, ResultFormat::PrettyJson, RESULT_LIMITS, redaction);
     if output.is_error == Some(true) {
         audit.fail(domain_error.unwrap_or_else(|| {
             "successful domain result failed bounded MCP result conversion".to_owned()
@@ -122,6 +129,33 @@ where
         audit.succeed();
     }
     output
+}
+
+/// Refuse to write a merged object that holds the redaction placeholder.
+///
+/// The patch is checked separately, so a placeholder here came from the stored
+/// object: an earlier update destroyed a real value. The places are JSON keys
+/// because redaction masks a value that ends in a word like `psk`.
+fn damaged_object_refusal(merged: &serde_json::Value) -> Option<CallToolResult> {
+    let damaged_fields: BTreeMap<String, &str> = wan_write::placeholder_paths(merged)
+        .into_iter()
+        .map(|path| (path, wan_write::REDACTION_PLACEHOLDER))
+        .collect();
+    if damaged_fields.is_empty() {
+        return None;
+    }
+    let mut refusal = tool_result(
+        Ok::<_, MistCallError>(serde_json::json!({
+            "error": "the stored object holds the redaction placeholder where an earlier \
+                      update probably overwrote real values; supply them in the patch",
+            "damaged_fields": damaged_fields,
+        })),
+        ResultFormat::PrettyJson,
+        RESULT_LIMITS,
+        OutputRedaction::Apply,
+    );
+    refusal.is_error = Some(true);
+    Some(refusal)
 }
 
 type PathValues = BTreeMap<String, String>;
@@ -872,7 +906,17 @@ impl MistHandler {
         }
         let envelope =
             ReadEnvelope::from_response(response, target.as_ref(), budget_remaining, redact_output);
-        audited_tool_result(&mut audit, Ok::<_, MistCallError>(envelope))
+        // `tool_result` redacts again on its own, so skipping only the envelope
+        // pass would still put "[REDACTED]" into the body of the next write.
+        let redaction = if redact_output {
+            OutputRedaction::Apply
+        } else {
+            OutputRedaction::SkipForInternalRead {
+                tool,
+                reason: "internal read for a change set; never returned to the caller",
+            }
+        };
+        audited_tool_result_with(&mut audit, Ok::<_, MistCallError>(envelope), redaction)
     }
 
     async fn dispatch_named<T: Serialize>(
@@ -2861,6 +2905,11 @@ impl MistHandler {
 
         let after = wan_write::merge_patch(&before, &args.patch);
 
+        if let Some(refusal) = damaged_object_refusal(&after) {
+            audit.fail("merged object contains the redaction placeholder");
+            return Ok(refusal);
+        }
+
         // Check any raw Junos lines the patch adds against the Junos catalog.
         let mut junos_warnings: Vec<String> = Vec::new();
         let commands = if matches!(
@@ -3173,6 +3222,42 @@ impl MistHandler {
         }
     }
 
+    /// Settle an approved change set as failed when nothing was sent to Mist.
+    ///
+    /// `Approved -> Failed` is not a legal edge under mecmcp 0.22.0's
+    /// transition policy, so this cannot settle directly any more:
+    /// the write would be refused and swallowed into the caller's audit
+    /// line, leaving the record `Approved` and the drifted approval
+    /// still spendable. Claim it first -- nothing has been sent to
+    /// Mist, and the claim gives the settle a legal
+    /// `Applying -> Failed` while spending the approval, which is
+    /// the point: a drifted plan must not be retried.
+    ///
+    /// `Expected` here, not `None`, and for the opposite reason to
+    /// the apply below. The marker decides how a crash is read back:
+    /// handleless means "the outcome is unknown, leave it `Applying`
+    /// and have a human look", its absence means "nothing is in
+    /// flight, settle it `Failed`". On this branch nothing was sent,
+    /// so `Failed` is the true outcome and the recovery that
+    /// produces it is the correct one. Handleless would strand a
+    /// record known not to have run, blocking further plans for the
+    /// object.
+    async fn fail_unsent(
+        &self,
+        record: &mecmcp_changeset::ChangeSetRecord,
+    ) -> Result<(), mecmcp_changeset::CoordinatorError> {
+        let mut claimed = self
+            .coordinator
+            .claim_change_set_for_apply(
+                &record.id,
+                &record.device,
+                mecmcp_changeset::ApplyHandle::Expected,
+            )
+            .await?;
+        claimed.state = mecmcp_changeset::ChangeSetState::Failed;
+        self.coordinator.update_change_set(claimed).await
+    }
+
     #[tool(
         name = "approve_mist_change_set",
         description = "Grant second-principal approval to a planned change set. The approver must be distinct from the owner."
@@ -3358,7 +3443,7 @@ impl MistHandler {
         }
 
         // Extract before/after/org_id from the preview artifact.
-        let (_before, after, org_id) = if let Some(preview) = &record.preview {
+        let (before, after, org_id) = if let Some(preview) = &record.preview {
             let parsed: serde_json::Value = match serde_json::from_str(&preview.artifact) {
                 Ok(v) => v,
                 Err(error) => {
@@ -3403,6 +3488,26 @@ impl MistHandler {
                 OutputRedaction::Apply,
             ));
         };
+
+        // Plans are refused at staging if they hold the placeholder, so this one
+        // was staged by a release that redacted the object it read. The object in
+        // Mist may be healthy. Settled as failed, or it would block a new plan.
+        if !wan_write::placeholder_paths(&after).is_empty() {
+            let reason = "this change was planned by an earlier release with an incomplete copy \
+                          of the object; nothing was sent to Mist; plan the change again";
+            match self.fail_unsent(&record).await {
+                Ok(()) => audit.fail(reason),
+                Err(error) => {
+                    audit.fail(format!("{reason}; the change set was not settled: {error}"));
+                }
+            }
+            return Ok(tool_result::<serde_json::Value, _>(
+                Err::<serde_json::Value, _>(reason),
+                ResultFormat::PrettyJson,
+                RESULT_LIMITS,
+                OutputRedaction::Apply,
+            ));
+        }
 
         // Determine the verb from the expected fingerprint.
         let is_create = record.expected_candidate_fingerprint == "create";
@@ -3522,47 +3627,12 @@ impl MistHandler {
 
             // Compare with expected fingerprint.
             if current_fingerprint != record.expected_candidate_fingerprint {
-                // `Approved -> Failed` is not a legal edge under mecmcp 0.22.0's
-                // transition policy, so this cannot settle directly any more:
-                // the write would be refused and swallowed into the audit line
-                // below, leaving the record `Approved` and the drifted approval
-                // still spendable. Claim it first -- nothing has been sent to
-                // Mist, and the claim gives the settle a legal
-                // `Applying -> Failed` while spending the approval, which is
-                // the point: a drifted plan must not be retried.
-                //
-                // `Expected` here, not `None`, and for the opposite reason to
-                // the apply below. The marker decides how a crash is read back:
-                // handleless means "the outcome is unknown, leave it `Applying`
-                // and have a human look", its absence means "nothing is in
-                // flight, settle it `Failed`". On this branch nothing was sent,
-                // so `Failed` is the true outcome and the recovery that
-                // produces it is the correct one. Handleless would strand a
-                // record known not to have run, blocking further plans for the
-                // object.
-                match self
-                    .coordinator
-                    .claim_change_set_for_apply(
-                        &record.id,
-                        &record.device,
-                        mecmcp_changeset::ApplyHandle::Expected,
-                    )
-                    .await
-                {
-                    Ok(mut claimed) => {
-                        claimed.state = mecmcp_changeset::ChangeSetState::Failed;
-                        if let Err(error) = self.coordinator.update_change_set(claimed).await {
-                            audit.fail(format!("failed to mark drift failure: {error}"));
-                        } else {
-                            audit.fail("object moved since planning (drift detected)");
-                        }
-                    }
-                    Err(error) => {
-                        audit.fail(format!(
-                            "object moved since planning (drift detected), and the change set \
-                             could not be claimed to record that: {error}"
-                        ));
-                    }
+                match self.fail_unsent(&record).await {
+                    Ok(()) => audit.fail("object moved since planning (drift detected)"),
+                    Err(error) => audit.fail(format!(
+                        "object moved since planning (drift detected), and the change set could \
+                         not be settled: {error}"
+                    )),
                 }
                 return Ok(tool_result::<serde_json::Value, _>(
                     Err::<serde_json::Value, _>(
@@ -3676,8 +3746,35 @@ impl MistHandler {
             .client
             .execute_as(write_request, call_priority_for(caller))
             .await;
+        // A server error does not say whether Mist applied the write, so it takes
+        // the same path as a request that got no answer.
+        let write_result = write_result.and_then(|response| match response.status {
+            500.. => Err(MistError::Service(format!(
+                "Mist API returned HTTP {}",
+                response.status
+            ))),
+            _ => Ok(response),
+        });
         let write_response = match write_result {
             Ok(response) => response,
+            // Refused by Mist or by this server's own budget: not applied.
+            Err(
+                error @ (MistError::RateLimited { .. }
+                | MistError::EndpointRetired { .. }
+                | MistError::BudgetExhausted { .. }),
+            ) => {
+                let reason = format!("Mist did not apply the write: {error}");
+                audit.fail(reason.clone());
+                self.failure_receipt(&apply_request_id, &applying_principal, &record, &reason);
+                record.state = mecmcp_changeset::ChangeSetState::Failed;
+                let _ = self.coordinator.update_change_set(record).await;
+                return Ok(tool_result::<serde_json::Value, _>(
+                    Err::<serde_json::Value, _>(reason),
+                    ResultFormat::PrettyJson,
+                    RESULT_LIMITS,
+                    OutputRedaction::Apply,
+                ));
+            }
             Err(error) => {
                 audit.fail(format!("write failed: {error}"));
                 // Deliberately **no** receipt here. This branch covers a
@@ -3701,13 +3798,35 @@ impl MistHandler {
                 record.state = mecmcp_changeset::ChangeSetState::Failed;
                 let _ = self.coordinator.update_change_set(record).await;
                 return Ok(tool_result::<serde_json::Value, _>(
-                    Err::<serde_json::Value, _>(format!("write failed: {error}")),
+                    Err::<serde_json::Value, _>(format!(
+                        "write failed, and Mist may or may not have applied it; read the \
+                         object before planning again: {error}"
+                    )),
                     ResultFormat::PrettyJson,
                     RESULT_LIMITS,
                     OutputRedaction::Apply,
                 ));
             }
         };
+
+        // The status only: Mist's error text can quote the value it refused, and
+        // that value may be a secret.
+        if !(200..300).contains(&write_response.status) {
+            let reason = format!(
+                "Mist rejected the write with HTTP {}",
+                write_response.status
+            );
+            audit.fail(reason.clone());
+            self.failure_receipt(&apply_request_id, &applying_principal, &record, &reason);
+            record.state = mecmcp_changeset::ChangeSetState::Failed;
+            let _ = self.coordinator.update_change_set(record).await;
+            return Ok(tool_result::<serde_json::Value, _>(
+                Err::<serde_json::Value, _>(reason),
+                ResultFormat::PrettyJson,
+                RESULT_LIMITS,
+                OutputRedaction::Apply,
+            ));
+        }
 
         // Step 7: Re-read and verify against after.
         let final_object_id = if is_create {
@@ -3770,31 +3889,23 @@ impl MistHandler {
             } else {
                 MistCapability::OrdinaryRead
             },
-            // Internal: compared byte-for-byte against `after` below to
-            // confirm the write landed. Never returned to the model.
+            // Internal: compared with `after` below to confirm the write
+            // landed. Never returned to the model.
             redact_output: false,
         };
 
         let verify_result = self
             .dispatch_catalogued_read(verify_read, &extensions)
             .await;
-        let verified = if verify_result.is_error != Some(true) {
-            if let Some(text_content) = verify_result.content[0].as_text() {
-                if let Ok(value) = serde_json::from_str::<serde_json::Value>(&text_content.text) {
-                    if let Some(data) = value.get("data") {
-                        data == &after
-                    } else {
-                        false
-                    }
-                } else {
-                    false
-                }
-            } else {
-                false
-            }
-        } else {
-            false
-        };
+        let read_back = (verify_result.is_error != Some(true))
+            .then(|| verify_result.content.first()?.as_text())
+            .flatten()
+            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text.text).ok())
+            .and_then(|mut value| value.get_mut("data").map(serde_json::Value::take));
+        // `None`: the object could not be read back at all.
+        let unverified_fields =
+            read_back.map(|read_back| wan_write::unlanded_paths(&before, &after, &read_back));
+        let verified = unverified_fields.as_ref().is_some_and(Vec::is_empty);
 
         // Mist answered. Recorded before the local state write, because that
         // write can fail and the receipt describes what the device did, which
@@ -3841,6 +3952,14 @@ impl MistHandler {
             "object_id": final_object_id,
             "drift_checked": drift_checked,
             "verified": verified,
+            // Null if the read failed. Paths as keys, like `damaged_fields`,
+            // because redaction blanks a string that mentions a secret field.
+            "unverified_fields": unverified_fields.map(|paths| {
+                paths
+                    .into_iter()
+                    .map(|path| (path, wan_write::REDACTION_PLACEHOLDER.into()))
+                    .collect::<serde_json::Map<_, _>>()
+            }),
         });
 
         Ok(audited_tool_result::<serde_json::Value, &str>(
@@ -5966,3 +6085,6 @@ mod tools_list_cache_tests {
         assert_eq!(listed.cache_scope, None);
     }
 }
+
+#[cfg(test)]
+mod secret_preservation_tests;
