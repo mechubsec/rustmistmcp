@@ -10,6 +10,8 @@ visible rather than looking like those versions never existed.
 
 ## [Unreleased]
 
+## [0.8.2] - 2026-12-26
+
 ### Security
 
 - An approval given by `--lab-mode` no longer works once lab mode is off. Plan the change again.
@@ -17,6 +19,15 @@ visible rather than looking like those versions never existed.
   one hour, whatever the setting said.
 - A refused apply is recorded as failed in the audit trail. It could look like an attempt with an
   unknown outcome.
+- One very long line that repeats a word such as `authentication-key` tens of thousands of times
+  no longer overflows the stack, which stopped the whole server.
+- A PEM private key in text output is masked wherever it starts on a line. A key opened inside a
+  quoted value had only its first line masked, and a key on a single line was not masked at all.
+  **If a client read text with such a key, treat the key as seen and replace it.**
+
+### Changed
+
+- Dependency: mecmcp v0.41.0 -> v0.42.0.
 
 ## [0.8.1] - 2026-12-25
 
