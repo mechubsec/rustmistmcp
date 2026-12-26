@@ -106,8 +106,9 @@ mod tests {
     /// Plans carry a random salt, so comparing two plans cannot show this.
     #[test]
     fn plan_digest_covers_the_body_and_the_object_read() {
+        let salt = uuid::Uuid::new_v4().to_string();
         let plan_digest = |body: serde_json::Value, fingerprint: &str| {
-            let action = salted_action(WanObject::Network, &body, "fixed-salt");
+            let action = salted_action(WanObject::Network, &body, &salt);
             digest::change_set_digest("owner", "network/x", fingerprint, &[&action])
                 .expect("digest")
         };
