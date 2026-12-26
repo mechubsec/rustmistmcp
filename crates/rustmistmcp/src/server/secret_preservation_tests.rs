@@ -502,3 +502,89 @@ async fn a_write_that_cannot_be_read_back_is_not_verified() {
     assert_eq!(applied["verified"], false, "{applied}");
     assert_eq!(applied["unverified_fields"], Value::Null, "{applied}");
 }
+
+/// `--approval-timeout-secs` bounds the plan itself, not only what the approve
+/// answer reports.
+#[tokio::test]
+async fn a_plan_expires_after_the_configured_approval_timeout() {
+    let (mut handler, _) = setup(template());
+    let timeout = std::time::Duration::from_secs(120);
+    handler.coordinator = load_coordinator(None, false, None, None, timeout).expect("coordinator");
+    let planned_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("time")
+        .as_secs();
+
+    let change_set_id = plan_and_approve(&handler, json!({"name": "branch-2"})).await;
+
+    let device = change_set::object_key(wan::WanObject::GatewayTemplate, Some(TEMPLATE));
+    let record = handler
+        .coordinator
+        .change_set(&change_set_id, &device)
+        .await;
+    let lifetime = record.expect("record").expires_at_unix - planned_at;
+    assert!((120..=125).contains(&lifetime), "{lifetime}");
+}
+
+/// Approved by lab mode, then restarted without it: nothing reaches Mist, and
+/// the audit trail says the attempt failed instead of leaving it open.
+#[tokio::test]
+async fn a_lab_mode_approval_is_refused_and_recorded_after_lab_mode_is_off() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let state_file = dir.path().join("state.json");
+    let load = |lab_mode| {
+        load_coordinator(
+            Some(&state_file),
+            lab_mode,
+            None,
+            None,
+            DEFAULT_APPROVAL_TIMEOUT,
+        )
+        .expect("coordinator")
+    };
+    let (mut handler, mist) = setup(template());
+    handler.coordinator = load(true);
+    let planned = plan(&handler, json!({"name": "branch-2"})).await;
+    let planned: Value = serde_json::from_str(text(&planned)).expect("plan JSON");
+    let change_set_id = planned["change_set_id"].as_str().expect("id").to_owned();
+    let device = change_set::object_key(wan::WanObject::GatewayTemplate, Some(TEMPLATE));
+    let digest = planned["plan_digest"].as_str().expect("digest").to_owned();
+    handler
+        .coordinator
+        .waive_approval(change_set_id.clone(), device, "planner".to_owned(), digest)
+        .await
+        .expect("waived");
+
+    // Two loads of one state file must not overlap.
+    handler.coordinator =
+        load_coordinator(None, false, None, None, DEFAULT_APPROVAL_TIMEOUT).expect("coordinator");
+    handler.coordinator = load(false);
+    let evidence = Arc::new(mecmcp_audit::recorder::EvidenceRecorder::new(
+        mecmcp_audit::recorder::RecorderConfig {
+            server_id: "rustmistmcp-test".to_owned(),
+            run_id: "lab-mode-off".to_owned(),
+            resume_from: None,
+            records_per_segment: 64,
+        },
+    ));
+    handler.evidence = Some(evidence.clone());
+
+    let refused = apply(&handler, change_set_id).await;
+
+    assert_eq!(refused.is_error, Some(true), "{refused:?}");
+    assert!(text(&refused).contains("lab mode"), "{refused:?}");
+    assert!(mist.writes.lock().expect("fake Mist lock").is_empty());
+    let segment = evidence.close_current().expect("closed segment");
+    let outcomes: Vec<&str> = segment
+        .records()
+        .iter()
+        .filter_map(|record| match record {
+            mecmcp_audit::evidence::EvidenceRecord::ResultReceipt(receipt) => {
+                Some(receipt.outcome.as_str())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(outcomes, ["failure"]);
+    plan_and_approve(&handler, json!({"name": "branch-3"})).await;
+}

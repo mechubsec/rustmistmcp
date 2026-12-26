@@ -3217,7 +3217,7 @@ impl MistHandler {
             tracing::error!(
                 %error,
                 change_set_id = %record.id,
-                "the write was answered but its failure receipt could not be persisted"
+                "the failure receipt could not be persisted"
             );
         }
     }
@@ -3717,6 +3717,13 @@ impl MistHandler {
         {
             Ok(claimed) => claimed,
             Err(error) => {
+                // The intent is on record already; nothing was sent to Mist.
+                self.failure_receipt(
+                    &apply_request_id,
+                    &applying_principal,
+                    &record,
+                    "claim refused; nothing sent",
+                );
                 audit.fail(error.to_string());
                 return Ok(tool_result::<serde_json::Value, _>(
                     Err::<serde_json::Value, _>(error.to_string()),
