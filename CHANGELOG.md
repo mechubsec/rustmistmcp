@@ -33,11 +33,11 @@ visible rather than looking like those versions never existed.
   in a live test Mist did not apply an update without it. **Approved changes that used to end
   as `failed` now take effect.**
 - `apply_mist_change_set` checks the HTTP status Mist returns. A write that Mist refuses is
-  reported with the reason, and a server error or lost reply as an unknown outcome.
+  reported with its status or cause, and a server error or lost reply as an unknown outcome.
 - A write that landed is no longer reported as `failed` because Mist changed `modified_time`.
   When a write did not land, `unverified_fields` names the fields that differ.
-- A change planned with an affected release is refused at apply and settled as `failed`. Plan
-  it again.
+- A pending change whose stored copy holds `[REDACTED]`, planned with an affected release, is
+  refused at apply and settled as `failed`. Plan it again.
 
 ## [0.8.0] - 2026-12-25
 
