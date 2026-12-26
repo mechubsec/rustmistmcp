@@ -15,21 +15,40 @@ const ORG: &str = "11111111-1111-1111-1111-111111111111";
 const TEMPLATE: &str = "33333333-3333-3333-3333-333333333333";
 const PSK: &str = "fake-psk-stored-in-mist";
 
-/// GET returns the object; a write replaces it and is recorded.
+/// GET returns the object; an accepted write replaces it, stamps
+/// `modified_time` as Mist does, and is recorded.
 struct StatefulMist {
     object: Mutex<Value>,
     writes: Mutex<Vec<Value>>,
+    /// Status and body answered to a write. Anything but 200 changes nothing.
+    write_answer: Mutex<(u16, Value)>,
+    /// A field Mist silently keeps at its old value.
+    ignores: Mutex<Option<&'static str>>,
 }
 
 #[async_trait]
 impl MistClient for StatefulMist {
     async fn execute(&self, request: MistRequest) -> Result<MistResponse, MistError> {
         let mut object = self.object.lock().expect("fake Mist lock");
-        if let Some(body) = request.json {
+        if let Some(mut body) = request.json {
+            let (status, answer) = self.write_answer.lock().expect("fake Mist lock").clone();
+            if status != 200 {
+                return Ok(MistResponse {
+                    operation_id: request.operation_id,
+                    status,
+                    body: MistResponseBody::Json(answer),
+                    cursor: None,
+                    page: None,
+                });
+            }
             self.writes
                 .lock()
                 .expect("fake Mist lock")
                 .push(body.clone());
+            if let Some(field) = *self.ignores.lock().expect("fake Mist lock") {
+                body[field] = object[field].clone();
+            }
+            body["modified_time"] = json!(object["modified_time"].as_u64().unwrap_or(0) + 1);
             *object = body;
         }
         Ok(MistResponse {
@@ -47,6 +66,7 @@ fn template() -> Value {
         "name": "branch",
         "tunnel_configs": {"t1": {"provider": "custom-ipsec", "psk": PSK}},
         "additional_config_cmds": ["set snmp community fake-community-1 authorization read-only"],
+        "modified_time": 1_700_000_000,
     })
 }
 
@@ -54,6 +74,8 @@ fn setup(object: Value) -> (MistHandler, Arc<StatefulMist>) {
     let mist = Arc::new(StatefulMist {
         object: Mutex::new(object),
         writes: Mutex::default(),
+        write_answer: Mutex::new((200, Value::Null)),
+        ignores: Mutex::default(),
     });
     let handler = MistHandler::with_client(
         "https://api.mist.com/",
@@ -354,5 +376,66 @@ async fn returned_digests_do_not_confirm_a_guessed_secret() {
     assert_ne!(
         unchanged["preview_digest"],
         json!(mecmcp_changeset::digest::preview_digest(&body))
+    );
+}
+
+/// Apply a rename that Mist answers with `status`, returning the refusal and
+/// the state the change set ended in.
+async fn apply_answered_with(status: u16) -> (String, String) {
+    let (handler, mist) = setup(template());
+    let change_set_id = plan_and_approve(&handler, json!({"name": "branch-2"})).await;
+    *mist.write_answer.lock().expect("fake Mist lock") =
+        (status, json!({"detail": format!("bad value {PSK}")}));
+
+    let refused = apply(&handler, change_set_id.clone()).await;
+
+    assert_eq!(refused.is_error, Some(true), "{refused:?}");
+    assert_eq!(*mist.object.lock().expect("fake Mist lock"), template());
+    let device = change_set::object_key(wan::WanObject::GatewayTemplate, Some(TEMPLATE));
+    let record = handler
+        .coordinator
+        .change_set(&change_set_id, &device)
+        .await
+        .expect("record");
+    (text(&refused).to_owned(), record.state.as_str().to_owned())
+}
+
+#[tokio::test]
+async fn a_write_mist_rejects_is_failed_with_its_status() {
+    let (refusal, state) = apply_answered_with(400).await;
+
+    assert!(
+        refusal.contains("Mist rejected the write with HTTP 400"),
+        "{refusal}"
+    );
+    assert!(!refusal.contains(PSK), "{refusal}");
+    assert_eq!(state, "failed");
+}
+
+/// A gateway error does not say whether Mist applied the write.
+#[tokio::test]
+async fn a_write_answered_with_a_server_error_is_reported_as_unknown() {
+    let (refusal, state) = apply_answered_with(502).await;
+
+    assert!(refusal.contains("may or may not have applied"), "{refusal}");
+    assert!(refusal.contains("502"), "{refusal}");
+    assert_eq!(state, "failed");
+}
+
+#[tokio::test]
+async fn an_accepted_write_that_did_not_take_effect_names_the_field() {
+    let (handler, mist) = setup(template());
+    let patch = json!({"tunnel_configs": {"t1": {"psk": "fake-psk-new"}}});
+    let change_set_id = plan_and_approve(&handler, patch).await;
+    *mist.ignores.lock().expect("fake Mist lock") = Some("tunnel_configs");
+
+    let applied = apply(&handler, change_set_id).await;
+
+    let applied: Value = serde_json::from_str(text(&applied)).expect("apply JSON");
+    assert_eq!(applied["state"], "failed", "{applied}");
+    assert_eq!(applied["verified"], false, "{applied}");
+    assert_eq!(
+        applied["unverified_fields"],
+        json!({"/tunnel_configs/t1/psk": "[REDACTED]"})
     );
 }

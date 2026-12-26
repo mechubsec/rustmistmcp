@@ -225,6 +225,57 @@ pub(crate) fn merge_patch(
     serde_json::Value::Object(merged)
 }
 
+/// Paths where the object read back after a write differs from the plan.
+///
+/// Empty means the write landed. Fields Mist added are allowed, and
+/// `modified_time` is ignored, because Mist sets it on every write. A field the
+/// plan removed must be gone.
+pub(crate) fn unlanded_paths(
+    before: &serde_json::Value,
+    after: &serde_json::Value,
+    read_back: &serde_json::Value,
+) -> Vec<String> {
+    fn walk(
+        before: Option<&serde_json::Value>,
+        after: &serde_json::Value,
+        read_back: &serde_json::Value,
+        path: &str,
+        found: &mut Vec<String>,
+    ) {
+        let (Some(after_map), Some(read_map)) = (after.as_object(), read_back.as_object()) else {
+            if after != read_back {
+                found.push(path.to_owned());
+            }
+            return;
+        };
+        let before_map = before.and_then(serde_json::Value::as_object);
+        for (key, value) in after_map {
+            let field = format!("{path}/{key}");
+            if field == "/modified_time" {
+                continue;
+            }
+            match read_map.get(key) {
+                Some(read) => walk(
+                    before_map.and_then(|map| map.get(key)),
+                    value,
+                    read,
+                    &field,
+                    found,
+                ),
+                None => found.push(field),
+            }
+        }
+        for key in before_map.into_iter().flat_map(serde_json::Map::keys) {
+            if !after_map.contains_key(key) && read_map.contains_key(key) {
+                found.push(format!("{path}/{key}"));
+            }
+        }
+    }
+    let mut found = Vec::new();
+    walk(Some(before), after, read_back, "", &mut found);
+    found
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -301,6 +352,30 @@ mod tests {
         assert_eq!(
             merge_patch(&before, &patch),
             json!({"name": "branch", "vlan_id": 20, "subnet": "10.0.0.0/24"})
+        );
+    }
+
+    #[test]
+    fn unlanded_paths_reports_only_what_differs_from_the_plan() {
+        let before = json!({"name": "a", "note": "x", "ip": {"mode": "dhcp", "mtu": 1500}, "modified_time": 1});
+        let after = json!({"name": "b", "ip": {"mode": "static"}, "modified_time": 1});
+
+        let landed = json!({"id": "1", "name": "b", "ip": {"mode": "static", "vrf": "x"}, "modified_time": 2});
+        assert!(unlanded_paths(&before, &after, &landed).is_empty());
+
+        assert_eq!(
+            unlanded_paths(&before, &after, &before),
+            ["/name", "/ip/mode", "/ip/mtu", "/note"]
+        );
+        assert_eq!(
+            unlanded_paths(&before, &after, &json!({"name": "b"})),
+            ["/ip"]
+        );
+        // Only Mist's own top-level stamp is ignored.
+        let nested = json!({"ip": {"modified_time": 1}});
+        assert_eq!(
+            unlanded_paths(&json!(null), &nested, &json!({"ip": {"modified_time": 2}})),
+            ["/ip/modified_time"]
         );
     }
 

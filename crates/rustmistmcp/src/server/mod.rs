@@ -3407,7 +3407,7 @@ impl MistHandler {
         }
 
         // Extract before/after/org_id from the preview artifact.
-        let (_before, after, org_id) = if let Some(preview) = &record.preview {
+        let (before, after, org_id) = if let Some(preview) = &record.preview {
             let parsed: serde_json::Value = match serde_json::from_str(&preview.artifact) {
                 Ok(v) => v,
                 Err(error) => {
@@ -3731,6 +3731,15 @@ impl MistHandler {
             .client
             .execute_as(write_request, call_priority_for(caller))
             .await;
+        // A server error does not say whether Mist applied the write, so it takes
+        // the same path as a request that got no answer.
+        let write_result = write_result.and_then(|response| match response.status {
+            500.. => Err(MistError::Service(format!(
+                "Mist API returned HTTP {}",
+                response.status
+            ))),
+            _ => Ok(response),
+        });
         let write_response = match write_result {
             Ok(response) => response,
             Err(error) => {
@@ -3756,13 +3765,35 @@ impl MistHandler {
                 record.state = mecmcp_changeset::ChangeSetState::Failed;
                 let _ = self.coordinator.update_change_set(record).await;
                 return Ok(tool_result::<serde_json::Value, _>(
-                    Err::<serde_json::Value, _>(format!("write failed: {error}")),
+                    Err::<serde_json::Value, _>(format!(
+                        "write failed, and Mist may or may not have applied it; read the \
+                         object before planning again: {error}"
+                    )),
                     ResultFormat::PrettyJson,
                     RESULT_LIMITS,
                     OutputRedaction::Apply,
                 ));
             }
         };
+
+        // The status only: Mist's error text can quote the value it refused, and
+        // that value may be a secret.
+        if !(200..300).contains(&write_response.status) {
+            let reason = format!(
+                "Mist rejected the write with HTTP {}",
+                write_response.status
+            );
+            audit.fail(reason.clone());
+            self.failure_receipt(&apply_request_id, &applying_principal, &record, &reason);
+            record.state = mecmcp_changeset::ChangeSetState::Failed;
+            let _ = self.coordinator.update_change_set(record).await;
+            return Ok(tool_result::<serde_json::Value, _>(
+                Err::<serde_json::Value, _>(reason),
+                ResultFormat::PrettyJson,
+                RESULT_LIMITS,
+                OutputRedaction::Apply,
+            ));
+        }
 
         // Step 7: Re-read and verify against after.
         let final_object_id = if is_create {
@@ -3825,31 +3856,23 @@ impl MistHandler {
             } else {
                 MistCapability::OrdinaryRead
             },
-            // Internal: compared byte-for-byte against `after` below to
-            // confirm the write landed. Never returned to the model.
+            // Internal: compared with `after` below to confirm the write
+            // landed. Never returned to the model.
             redact_output: false,
         };
 
         let verify_result = self
             .dispatch_catalogued_read(verify_read, &extensions)
             .await;
-        let verified = if verify_result.is_error != Some(true) {
-            if let Some(text_content) = verify_result.content[0].as_text() {
-                if let Ok(value) = serde_json::from_str::<serde_json::Value>(&text_content.text) {
-                    if let Some(data) = value.get("data") {
-                        data == &after
-                    } else {
-                        false
-                    }
-                } else {
-                    false
-                }
-            } else {
-                false
-            }
-        } else {
-            false
-        };
+        let read_back = (verify_result.is_error != Some(true))
+            .then(|| verify_result.content.first()?.as_text())
+            .flatten()
+            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text.text).ok())
+            .and_then(|mut value| value.get_mut("data").map(serde_json::Value::take));
+        // `None`: the object could not be read back at all.
+        let unverified_fields =
+            read_back.map(|read_back| wan_write::unlanded_paths(&before, &after, &read_back));
+        let verified = unverified_fields.as_ref().is_some_and(Vec::is_empty);
 
         // Mist answered. Recorded before the local state write, because that
         // write can fail and the receipt describes what the device did, which
@@ -3896,6 +3919,14 @@ impl MistHandler {
             "object_id": final_object_id,
             "drift_checked": drift_checked,
             "verified": verified,
+            // Null if the read failed. Paths as keys, like `damaged_fields`,
+            // because redaction blanks a string that mentions a secret field.
+            "unverified_fields": unverified_fields.map(|paths| {
+                paths
+                    .into_iter()
+                    .map(|path| (path, wan_write::REDACTION_PLACEHOLDER.into()))
+                    .collect::<serde_json::Map<_, _>>()
+            }),
         });
 
         Ok(audited_tool_result::<serde_json::Value, &str>(

@@ -25,6 +25,14 @@ visible rather than looking like those versions never existed.
   The change-set state file (mode 0600) again holds the object as Mist returned it, secrets
   included, for as long as the change set is kept. Protect it and its backups accordingly.
 
+### Fixed
+
+- Creates and updates now send `Content-Type: application/json`. No earlier release did.
+- `apply_mist_change_set` checks the HTTP status Mist returns. A rejected write is reported as
+  an error with its status, and a server error as an unknown outcome.
+- A write that landed is no longer reported as `failed` because Mist changed `modified_time`.
+  A write that did not land lists the fields that differ in `unverified_fields`.
+
 ## [0.8.0] - 2026-12-25
 
 ### Added
