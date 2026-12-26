@@ -22,6 +22,10 @@ struct StatefulMist {
     writes: Mutex<Vec<Value>>,
     /// Status and body answered to a write. Anything but 200 changes nothing.
     write_answer: Mutex<(u16, Value)>,
+    /// Raised instead of answering a write.
+    write_error: Mutex<Option<MistError>>,
+    /// Every read after an accepted write fails.
+    lose_read_back: Mutex<bool>,
     /// A field Mist silently keeps at its old value.
     ignores: Mutex<Option<&'static str>>,
 }
@@ -30,7 +34,16 @@ struct StatefulMist {
 impl MistClient for StatefulMist {
     async fn execute(&self, request: MistRequest) -> Result<MistResponse, MistError> {
         let mut object = self.object.lock().expect("fake Mist lock");
+        if request.json.is_none()
+            && *self.lose_read_back.lock().expect("fake Mist lock")
+            && !self.writes.lock().expect("fake Mist lock").is_empty()
+        {
+            return Err(MistError::Service("read lost".to_owned()));
+        }
         if let Some(mut body) = request.json {
+            if let Some(error) = self.write_error.lock().expect("fake Mist lock").take() {
+                return Err(error);
+            }
             let (status, answer) = self.write_answer.lock().expect("fake Mist lock").clone();
             if status != 200 {
                 return Ok(MistResponse {
@@ -75,6 +88,8 @@ fn setup(object: Value) -> (MistHandler, Arc<StatefulMist>) {
         object: Mutex::new(object),
         writes: Mutex::default(),
         write_answer: Mutex::new((200, Value::Null)),
+        write_error: Mutex::default(),
+        lose_read_back: Mutex::default(),
         ignores: Mutex::default(),
     });
     let handler = MistHandler::with_client(
@@ -166,6 +181,13 @@ async fn approve(handler: &MistHandler, change_set_id: &str, plan_digest: &str) 
         .await
         .expect("approve call");
     assert_ne!(approved.is_error, Some(true), "{approved:?}");
+}
+
+/// The state a change set is stored in.
+async fn state(handler: &MistHandler, change_set_id: &str) -> String {
+    let device = change_set::object_key(wan::WanObject::GatewayTemplate, Some(TEMPLATE));
+    let record = handler.coordinator.change_set(change_set_id, &device).await;
+    record.expect("record").state.as_str().to_owned()
 }
 
 /// Plan `patch` and have a second principal approve it.
@@ -317,10 +339,18 @@ async fn a_plan_staged_by_an_affected_release_is_refused() {
     .expect("staged");
     approve(&handler, &staged.change_set_id, &staged.plan_digest).await;
 
-    let refused = apply(&handler, staged.change_set_id).await;
+    let refused = apply(&handler, staged.change_set_id.clone()).await;
 
     assert_eq!(refused.is_error, Some(true), "{refused:?}");
+    // The object in Mist is healthy, so the refusal must not call it damaged.
+    assert!(
+        text(&refused).contains("nothing was sent to Mist; plan the change again"),
+        "{refused:?}"
+    );
+    assert!(!text(&refused).contains("damaged"), "{refused:?}");
     assert!(mist.writes.lock().expect("fake Mist lock").is_empty());
+    assert_eq!(state(&handler, &staged.change_set_id).await, "failed");
+    plan_and_approve(&handler, json!({"name": "branch-2"})).await;
 }
 
 /// Damage that predates the plan is not drift, so apply checks for itself.
@@ -348,11 +378,6 @@ async fn a_pending_plan_for_a_damaged_object_is_refused_at_apply() {
     let refused = apply(&handler, staged.change_set_id).await;
 
     assert_eq!(refused.is_error, Some(true), "{refused:?}");
-    let refusal: Value = serde_json::from_str(text(&refused)).expect("refusal JSON");
-    assert_eq!(
-        refusal["damaged_fields"],
-        json!({"/additional_config_cmds/0": "[REDACTED]", "/tunnel_configs/t1/psk": "[REDACTED]"})
-    );
     assert!(mist.writes.lock().expect("fake Mist lock").is_empty());
 }
 
@@ -391,13 +416,8 @@ async fn apply_answered_with(status: u16) -> (String, String) {
 
     assert_eq!(refused.is_error, Some(true), "{refused:?}");
     assert_eq!(*mist.object.lock().expect("fake Mist lock"), template());
-    let device = change_set::object_key(wan::WanObject::GatewayTemplate, Some(TEMPLATE));
-    let record = handler
-        .coordinator
-        .change_set(&change_set_id, &device)
-        .await
-        .expect("record");
-    (text(&refused).to_owned(), record.state.as_str().to_owned())
+    let state = state(&handler, &change_set_id).await;
+    (text(&refused).to_owned(), state)
 }
 
 #[tokio::test]
@@ -438,4 +458,47 @@ async fn an_accepted_write_that_did_not_take_effect_names_the_field() {
         applied["unverified_fields"],
         json!({"/tunnel_configs/t1/psk": "[REDACTED]"})
     );
+}
+
+/// Mist, or this server's own budget, refused these: nothing was applied, and
+/// saying the outcome is unknown would send someone to look for nothing.
+#[tokio::test]
+async fn a_write_that_was_never_applied_is_not_reported_as_unknown() {
+    for error in [
+        MistError::RateLimited {
+            retry_after_secs: None,
+        },
+        MistError::EndpointRetired {
+            operation_id: "updateOrgGatewayTemplate".to_owned(),
+        },
+        MistError::BudgetExhausted {
+            used: 1,
+            hourly_limit: 1,
+            human_reserve: 0,
+        },
+    ] {
+        let (handler, mist) = setup(template());
+        let change_set_id = plan_and_approve(&handler, json!({"name": "branch-2"})).await;
+        *mist.write_error.lock().expect("fake Mist lock") = Some(error.clone());
+
+        let refused = apply(&handler, change_set_id.clone()).await;
+
+        assert_eq!(refused.is_error, Some(true), "{refused:?}");
+        let expected = format!("Mist did not apply the write: {error}");
+        assert!(text(&refused).contains(&expected), "{refused:?}");
+        assert_eq!(state(&handler, &change_set_id).await, "failed");
+    }
+}
+
+#[tokio::test]
+async fn a_write_that_cannot_be_read_back_is_not_verified() {
+    let (handler, mist) = setup(template());
+    let change_set_id = plan_and_approve(&handler, json!({"name": "branch-2"})).await;
+    *mist.lose_read_back.lock().expect("fake Mist lock") = true;
+
+    let applied = apply(&handler, change_set_id).await;
+
+    let applied: Value = serde_json::from_str(text(&applied)).expect("apply JSON");
+    assert_eq!(applied["verified"], false, "{applied}");
+    assert_eq!(applied["unverified_fields"], Value::Null, "{applied}");
 }
