@@ -10,6 +10,8 @@ visible rather than looking like those versions never existed.
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-25
+
 ### Security
 
 - An update no longer replaces the object's stored secrets with the literal `[REDACTED]` in the
