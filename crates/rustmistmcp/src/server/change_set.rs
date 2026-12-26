@@ -219,12 +219,11 @@ pub(crate) async fn stage_plan(
         digest::preview_digest(&format!("{salt}:{preview_body}"))
     };
 
-    // Calculate expiration time (1 hour from now by default)
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_err(|error| CoordinatorError::new("time", error.to_string()))?
         .as_secs();
-    let expires_at_unix = now.saturating_add(3600);
+    let expires_at_unix = now.saturating_add(coordinator.approval_ttl().as_secs());
 
     // Store before/after/org_id in preview for inspection and apply-time validation
     let preview_artifact = serde_json::json!({

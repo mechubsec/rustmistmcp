@@ -10,6 +10,14 @@ visible rather than looking like those versions never existed.
 
 ## [Unreleased]
 
+### Security
+
+- An approval given by `--lab-mode` no longer works once lab mode is off. Plan the change again.
+- `--approval-timeout-secs` now limits how long a plan can be approved and applied. It was always
+  one hour, whatever the setting said.
+- A refused apply is recorded as failed in the audit trail. It could look like an attempt with an
+  unknown outcome.
+
 ## [0.8.1] - 2026-12-25
 
 ### Security
