@@ -1,14 +1,15 @@
+<p align="center"><img src="docs/assets/mechub-mark.svg" width="64" alt="mechub mark"></p>
+
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/mechub-mark.svg">
-    <img src="docs/assets/mechub-mark-light.svg" width="72" alt="mechub mark">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/core-axiom.svg">
+    <img src="docs/assets/core-axiom-light.svg" width="604" alt="Core axiom: Deterministic decides. The model explains. A human approves.">
   </picture>
 </p>
 
 <h1 align="center">rustmistmcp</h1>
 
-<p align="center"><strong>Async Rust Model Context Protocol server for the HPE Juniper Mist cloud</strong><br>
-<em>a mechub project — sovereign network-security automation</em></p>
+<p align="center">a mechub project — async Rust Model Context Protocol server for the HPE Juniper Mist cloud</p>
 
 > **Unofficial / community project.** This is an independent community project
 > and does not claim affiliation with or endorsement by Hewlett Packard
