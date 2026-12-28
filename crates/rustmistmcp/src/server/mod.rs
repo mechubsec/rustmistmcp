@@ -928,7 +928,7 @@ impl MistHandler {
         capability: MistCapability,
         extensions: &rmcp::model::Extensions,
     ) -> CallToolResult {
-        let (path, query) = match named_maps(args, path_names) {
+        let (path, mut query) = match named_maps(args, path_names) {
             Ok(values) => values,
             Err(error) => {
                 return tool_result::<ReadEnvelope, _>(
@@ -939,13 +939,17 @@ impl MistHandler {
                 );
             }
         };
+        let cursor = match named_cursor(operation_id, &path, &mut query) {
+            Ok(cursor) => cursor,
+            Err(error) => return refuse_cursor(tool, extensions, error),
+        };
         self.dispatch_catalogued_read(
             CatalogRead {
                 tool,
                 operation_id: operation_id.to_owned(),
                 path,
                 query,
-                cursor: None,
+                cursor,
                 capability,
                 redact_output: true,
             },
@@ -962,71 +966,19 @@ impl MistHandler {
         extensions: &rmcp::model::Extensions,
     ) -> CallToolResult {
         if args.cursor.is_some() && (args.path.is_some() || args.query.is_some()) {
-            let error = MistCallError::Mist(MistError::InvalidCursor(
-                "cursor cannot be combined with path or query".to_owned(),
-            ));
-            let mut audit = audit_scope(
-                caller_from_extensions::<MistGrant>(extensions),
+            return refuse_cursor(
                 tool,
-                "read",
-                Vec::new(),
-            );
-            audit.fail(&error);
-            return tool_result::<ReadEnvelope, _>(
-                Err(error),
-                ResultFormat::PrettyJson,
-                RESULT_LIMITS,
-                OutputRedaction::Apply,
+                extensions,
+                "cursor cannot be combined with path or query",
             );
         }
         let (path, query, cursor) = match args.cursor {
             Some(encoded) => {
-                let malformed = encoded.is_empty()
-                    || encoded.len() > MAX_ENCODED_CURSOR_BYTES
-                    || encoded.len() % 2 != 0
-                    || !encoded.bytes().all(|byte| byte.is_ascii_hexdigit());
-                let decoded = if malformed {
-                    None
-                } else {
-                    hex::decode(encoded)
-                        .ok()
-                        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-                };
-                let Some(cursor): Option<rustmistmcp_core::MistCursor> = decoded else {
-                    let error = MistCallError::Mist(MistError::InvalidCursor(
-                        "opaque cursor is malformed".to_owned(),
-                    ));
-                    let mut audit = audit_scope(
-                        caller_from_extensions::<MistGrant>(extensions),
-                        tool,
-                        "read",
-                        Vec::new(),
-                    );
-                    audit.fail(&error);
-                    return tool_result::<ReadEnvelope, _>(
-                        Err(error),
-                        ResultFormat::PrettyJson,
-                        RESULT_LIMITS,
-                        OutputRedaction::Apply,
-                    );
+                let Some(cursor) = decode_cursor(&encoded) else {
+                    return refuse_cursor(tool, extensions, "opaque cursor is malformed");
                 };
                 let Some((path, query, _stored_target)) = cursor.request_context() else {
-                    let error = MistCallError::Mist(MistError::InvalidCursor(
-                        "opaque cursor has no request context".to_owned(),
-                    ));
-                    let mut audit = audit_scope(
-                        caller_from_extensions::<MistGrant>(extensions),
-                        tool,
-                        "read",
-                        Vec::new(),
-                    );
-                    audit.fail(&error);
-                    return tool_result::<ReadEnvelope, _>(
-                        Err(error),
-                        ResultFormat::PrettyJson,
-                        RESULT_LIMITS,
-                        OutputRedaction::Apply,
-                    );
+                    return refuse_cursor(tool, extensions, "opaque cursor has no request context");
                 };
                 let path = path.clone();
                 let query = query.clone();
@@ -1052,6 +1004,98 @@ impl MistHandler {
         )
         .await
     }
+}
+
+/// Audit and return a refused continuation cursor.
+fn refuse_cursor(
+    tool: &'static str,
+    extensions: &rmcp::model::Extensions,
+    reason: impl Into<String>,
+) -> CallToolResult {
+    let error = MistCallError::Mist(MistError::InvalidCursor(reason.into()));
+    let mut audit = audit_scope(
+        caller_from_extensions::<MistGrant>(extensions),
+        tool,
+        "read",
+        Vec::new(),
+    );
+    audit.fail(&error);
+    tool_result::<ReadEnvelope, _>(
+        Err(error),
+        ResultFormat::PrettyJson,
+        RESULT_LIMITS,
+        OutputRedaction::Apply,
+    )
+}
+
+/// Decode an opaque `next_cursor`: hex of the cursor's JSON.
+fn decode_cursor(encoded: &str) -> Option<rustmistmcp_core::MistCursor> {
+    if encoded.len() > MAX_ENCODED_CURSOR_BYTES {
+        return None;
+    }
+    serde_json::from_slice(&hex::decode(encoded).ok()?).ok()
+}
+
+/// Operations whose raw `search_after` is known to be a JSON array: the alarm
+/// searches from the vendored spec's `next` examples, org device events from a
+/// live run (#286). The spec types the rest as a bare string.
+const ARRAY_SEARCH_AFTER: &[&str] = &[
+    "searchOrgAlarms",
+    "searchSiteAlarms",
+    "searchOrgDeviceEvents",
+];
+
+/// Read a named tool's `search_after`.
+///
+/// A `next_cursor` is taken out of `query`, which becomes the query it was
+/// issued with, and is returned for the dispatcher to validate. A raw Mist
+/// value stays in `query`. The two cannot collide: a cursor is hex, starting
+/// `7b22` (`{"`), and an array starts with `[`.
+fn named_cursor(
+    operation_id: &str,
+    path: &BTreeMap<String, String>,
+    query: &mut BTreeMap<String, serde_json::Value>,
+) -> Result<Option<rustmistmcp_core::MistCursor>, String> {
+    let Some(value) = query.get("search_after").and_then(|value| value.as_str()) else {
+        return Ok(None);
+    };
+    let Some(cursor) = decode_cursor(value) else {
+        let is_array = serde_json::from_str::<Vec<serde_json::Value>>(value).is_ok();
+        let refused = value.is_empty()
+            || value.starts_with("7b22")
+            || (!is_array && ARRAY_SEARCH_AFTER.contains(&operation_id));
+        if refused {
+            return Err(
+                "search_after must be this tool's next_cursor, unchanged, or the URL-decoded \
+                 search_after JSON array from data.next"
+                    .to_owned(),
+            );
+        }
+        return Ok(None);
+    };
+    query.remove("search_after");
+    if cursor.operation_id() != operation_id {
+        return Err("cursor operation does not match request operation".to_owned());
+    }
+    let Some((stored_path, stored_query, _)) = cursor.request_context() else {
+        return Err("opaque cursor has no request context".to_owned());
+    };
+    if stored_path != path {
+        return Err("cursor was issued for a different organization or site".to_owned());
+    }
+    // A filter may be left out, but not changed: the position only means
+    // something within the search that produced it. This also keeps
+    // `type=gateway` on `list_mist_wan_edges`.
+    if let Some((name, _)) = query
+        .iter()
+        .find(|(name, value)| stored_query.get(*name) != Some(*value))
+    {
+        return Err(format!(
+            "`{name}` differs from the call that issued the cursor"
+        ));
+    }
+    query.clone_from(stored_query);
+    Ok(Some(cursor))
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -1454,6 +1498,11 @@ struct OperationSummary<'a> {
     pagination: rustmistmcp_core::PaginationMode,
 }
 
+/// Parameter description shared by every named search tool.
+const SEARCH_AFTER_DESCRIPTION: &str = "Next page: the `next_cursor` this tool returned, unchanged, \
+    with the same org or site and filters. A raw Mist value (the URL-decoded `search_after` JSON \
+    array in `data.next`) also works.";
+
 macro_rules! read_args {
     ($name:ident { $($(#[$meta:meta])* $field:ident : $ty:ty),* $(,)? }) => {
         #[derive(Debug, Deserialize, JsonSchema, Serialize)]
@@ -1553,7 +1602,7 @@ read_args!(SiteArgs { site_id: String });
 read_args!(InventoryArgs {
     org_id: String, #[schemars(range(min = 1, max = 100))] limit: Option<u32>, mac: Option<String>, magic: Option<String>,
     master: Option<String>, model: Option<String>, name: Option<String>,
-    search_after: Option<String>, serial: Option<String>, site_id: Option<String>,
+    #[schemars(description = SEARCH_AFTER_DESCRIPTION)] search_after: Option<String>, serial: Option<String>, site_id: Option<String>,
     sku: Option<String>, sort: Option<String>, status: Option<String>, text: Option<String>,
     #[serde(rename = "type")] r#type: Option<String>, version: Option<String>,
 });
@@ -1573,14 +1622,14 @@ read_args!(ClientSearchArgs {
     site_id: String, ap: Option<String>, band: Option<String>, device: Option<String>,
     duration: Option<String>, end: Option<String>, hostname: Option<String>, ip: Option<String>,
     #[schemars(range(min = 1, max = 100))] limit: Option<u32>, mac: Option<String>, model: Option<String>, os: Option<String>,
-    psk_id: Option<String>, psk_name: Option<String>, search_after: Option<String>,
+    psk_id: Option<String>, psk_name: Option<String>, #[schemars(description = SEARCH_AFTER_DESCRIPTION)] search_after: Option<String>,
     sort: Option<String>, ssid: Option<String>, start: Option<String>, text: Option<String>,
     username: Option<String>, vlan: Option<String>,
 });
 read_args!(EventSearchArgs {
     site_id: String, duration: Option<String>, end: Option<String>,
     #[schemars(range(min = 1, max = 100))] limit: Option<u32>,
-    search_after: Option<String>, sort: Option<String>, start: Option<String>,
+    #[schemars(description = SEARCH_AFTER_DESCRIPTION)] search_after: Option<String>, sort: Option<String>, start: Option<String>,
     #[serde(rename = "type")] r#type: Option<String>,
 });
 read_args!(DeviceEventSearchArgs {
@@ -1601,7 +1650,7 @@ read_args!(DeviceEventSearchArgs {
     /// Window length when `start` is omitted, e.g. `10m`, `7d`. Mist defaults to 1d.
     duration: Option<String>,
     #[schemars(range(min = 1, max = 100))] limit: Option<u32>,
-    sort: Option<String>, search_after: Option<String>,
+    sort: Option<String>, #[schemars(description = SEARCH_AFTER_DESCRIPTION)] search_after: Option<String>,
 });
 read_args!(MarvisActionSearchArgs {
     /// Site UUID.
@@ -1637,7 +1686,7 @@ read_args!(AlarmSearchArgs {
     ack_admin_name: Option<String>, acked: Option<bool>,
     duration: Option<String>, end: Option<String>, group: Option<String>,
     #[schemars(range(min = 1, max = 100))] limit: Option<u32>,
-    search_after: Option<String>, severity: Option<String>, sort: Option<String>,
+    #[schemars(description = SEARCH_AFTER_DESCRIPTION)] search_after: Option<String>, severity: Option<String>, sort: Option<String>,
     start: Option<String>, #[serde(rename = "type")] r#type: Option<String>,
 });
 read_args!(AuditSearchArgs {
@@ -1701,7 +1750,7 @@ read_args!(WanEdgeListArgs {
     site_id: Option<String>,
     #[schemars(range(min = 1, max = 100))]
     limit: Option<u32>,
-    search_after: Option<String>,
+    #[schemars(description = SEARCH_AFTER_DESCRIPTION)] search_after: Option<String>,
     hostname: Option<String>,
     mac: Option<String>,
     model: Option<String>,
@@ -1733,7 +1782,7 @@ read_args!(TunnelSearchArgs {
     mode: StatsModeArg,
     #[schemars(range(min = 1, max = 100))]
     limit: Option<u32>,
-    search_after: Option<String>,
+    #[schemars(description = SEARCH_AFTER_DESCRIPTION)] search_after: Option<String>,
     start: Option<u64>,
     end: Option<u64>,
     duration: Option<String>,
@@ -1748,7 +1797,7 @@ read_args!(PeerPathSearchArgs {
     mode: StatsModeArg,
     #[schemars(range(min = 1, max = 100))]
     limit: Option<u32>,
-    search_after: Option<String>,
+    #[schemars(description = SEARCH_AFTER_DESCRIPTION)] search_after: Option<String>,
     start: Option<u64>,
     end: Option<u64>,
     duration: Option<String>,
@@ -1765,7 +1814,7 @@ read_args!(BgpPeerSearchArgs {
     mode: StatsModeArg,
     #[schemars(range(min = 1, max = 100))]
     limit: Option<u32>,
-    search_after: Option<String>,
+    #[schemars(description = SEARCH_AFTER_DESCRIPTION)] search_after: Option<String>,
     start: Option<u64>,
     end: Option<u64>,
     duration: Option<String>,
@@ -1780,7 +1829,7 @@ read_args!(ServicePathEventArgs {
     mode: StatsModeArg,
     #[schemars(range(min = 1, max = 100))]
     limit: Option<u32>,
-    search_after: Option<String>,
+    #[schemars(description = SEARCH_AFTER_DESCRIPTION)] search_after: Option<String>,
     start: Option<u64>,
     end: Option<u64>,
     duration: Option<String>,
@@ -2511,7 +2560,7 @@ impl MistHandler {
     }
     #[tool(
         name = "search_mist_device_events",
-        description = "Search device events (port up/down, config changes, reboots) in an organization or site. Time window via start/end or duration; page with search_after. `pcap_url` links are redacted."
+        description = "Search device events (port up/down, config changes, reboots) in an organization or site. Time window via start/end or duration; page by passing `next_cursor` as search_after. `pcap_url` links are redacted."
     )]
     async fn search_mist_device_events(
         &self,
