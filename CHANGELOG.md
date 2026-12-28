@@ -10,11 +10,19 @@ visible rather than looking like those versions never existed.
 
 ## [Unreleased]
 
+## [0.8.3] - 2026-12-28
+
 ### Fixed
 
 - The named search tools now accept their own `next_cursor` as `search_after`. It used to be sent
   to Mist as is, which returned page 1 again with no warning. A cursor from another operation,
   organization, site or filter set is refused (#286).
+
+### Known limits
+
+- `search_after` still takes the raw value from Mist. Only alarm searches and organization device
+  events refuse an invalid one. The other searches pass it to Mist, which can return page 1 again.
+  Use the tool's own `next_cursor`: it works for all ten searches.
 
 ## [0.8.2] - 2026-12-26
 
