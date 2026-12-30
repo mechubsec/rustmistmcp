@@ -15,7 +15,7 @@ This is a Cargo workspace (`resolver = "2"`) with two members:
 - `crates/rustmistmcp-core` — the Mist operation catalog, authorization/scope models, schema validation, and the catalog-bound `MistClient` contract
 - `crates/rustmistmcp` — the binary: CLI, MCP server (tool surface, transports), and the packaging entry point (`--bin rustmistmcp`)
 
-Generic auth, transport, audit, and change-control primitives live upstream in [`mecmcp`](https://github.com/mechubsec/mecmcp), pinned by tag in the workspace `Cargo.toml`. If you find yourself writing generic (non-Mist-specific) auth or transport code here, it probably belongs there instead — see the "Relationship to `mecmcp`" section of the README.
+Generic auth, transport, audit, and change-control primitives live upstream in [`mecmcp`](https://github.com/mechubsec/mecmcp), pinned by tag in the workspace `Cargo.toml`. If you find yourself writing generic (non-Mist-specific) auth or transport code here, it probably belongs there instead — see [Relationship to `mecmcp`](docs/reference.md#relationship-to-mecmcp).
 
 ## Build and test
 
@@ -58,6 +58,16 @@ shellcheck scripts/*.sh packaging/lxc/install.sh
 ```
 
 These aren't required for a normal Rust-only change — skip them unless your PR touches those paths.
+
+### Release builds
+
+For each release candidate, build from a clean tree with `scripts/build-release.sh`; it writes a deterministic `rustmistmcp-v<VERSION>-<TARGET_TRIPLE>.tar.gz`, a SHA-256 sidecar and `BUILD-INFO`. Measure the binary's glibc floor before deployment:
+
+```sh
+objdump -T bin/rustmistmcp | grep -oE 'GLIBC_[0-9]+\.[0-9]+' | sort -Vu | tail -1
+```
+
+Release CI produces checksums, an SBOM, provenance, `linux/amd64` and `linux/arm64` OCI images, and an immutable digest record. Refresh the upstream reference/spec once at RC, regenerate the catalog, review the delta, and require zero parity gaps before any separate deployment acceptance.
 
 ## Commit and PR conventions
 
