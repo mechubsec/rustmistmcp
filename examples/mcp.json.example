@@ -5,6 +5,7 @@
       "args": [
         "--transport", "stdio",
         "--device-mapping", "/absolute/path/to/mist.json",
+        "--state-file", "/absolute/path/to/changeset-state.json",
         "--audit-redact", "devices=hmac,host=hmac,name=hmac,basename=hmac,command=hmac,pfe_command=hmac",
         "--audit-hmac-key-file", "/absolute/path/to/audit-hmac.key"
       ]

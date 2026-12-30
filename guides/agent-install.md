@@ -208,8 +208,8 @@ environment variable.
 
 **Stdio.** Copy `bin/rustmistmcp` from the verified tarball to a user-owned
 path with mode 0755. Start from the native entry in
-[`examples/mcp.json.example`](../examples/mcp.json.example) and add
-`--state-file` with a path the user can write. Check the flags
+[`examples/mcp.json.example`](../examples/mcp.json.example) and point
+`--state-file` at a path the user can write. Check the flags
 with `rustmistmcp --help` before registering.
 
 **Mint the read-only bearer token (HTTP).** Pass `-f` to point at `mist.json`.

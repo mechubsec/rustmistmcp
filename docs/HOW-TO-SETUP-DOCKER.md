@@ -101,14 +101,14 @@ it is referenced by `credential_file`:
   "endpoint": "https://api.mist.com/",
   "credential_file": "/etc/rustmistmcp/mist-api-token",
   "allowed_orgs": [
-    "00000000-0000-0000-0000-000000000000"
+    "11111111-1111-1111-1111-111111111111"
   ]
 }
 ```
 
 Replace `endpoint` with your region's Mist API endpoint (`api.mist.com`,
-`api.eu.mist.com`, or `api.gc1.mist.com`) and populate `allowed_orgs` with
-the org UUIDs this server may reach.
+`api.eu.mist.com`, or `api.gc1.mist.com`) and replace the sample
+ID in `allowed_orgs` with the org UUIDs this server may reach.
 
 **`mist-api-token`** — the outbound Mist API token. Create one from the Mist
 web UI (*Organization > Settings > API Tokens*) with appropriate privileges.
