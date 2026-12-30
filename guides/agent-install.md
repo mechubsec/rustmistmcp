@@ -119,7 +119,8 @@ anything. Then read and report:
     binds `127.0.0.1:30030`.
 - `packaging/systemd/rustmistmcp.service`: the hardening flags, the bind
   address, and that it does not pass `--lab-mode`.
-- The README sections on stdio and `--lab-mode`,
+- The reference sections on [stdio](../docs/reference.md#stdio-transport) and
+  [`--lab-mode`](../docs/reference.md#--lab-mode),
   [`docs/THREAT_MODEL.md`](../docs/THREAT_MODEL.md) and
   [`docs/TOKEN_ROLE_GUIDANCE.md`](../docs/TOKEN_ROLE_GUIDANCE.md). Summarize
   them.
@@ -199,15 +200,16 @@ Then follow sections 5 to 7 of
 write the site drop-in (a non-loopback `--host` needs `--allowed-host` and
 `--allowed-origin`). Do not edit the shipped unit.
 
-**Docker.** Create the directories and mounts exactly as in the README
-"Pre-release packaging" section or
+**Docker.** Create the directories and mounts exactly as in
+[Pre-release packaging](../docs/reference.md#pre-release-packaging-and-deployment-boundary) or
 [`docs/HOW-TO-SETUP-DOCKER.md`](../docs/HOW-TO-SETUP-DOCKER.md), with `$image`
 from step 2 (by digest). The Mist token is a file the user writes, never an
 environment variable.
 
 **Stdio.** Copy `bin/rustmistmcp` from the verified tarball to a user-owned
 path with mode 0755. Start from the native entry in
-[`examples/mcp.json.example`](../examples/mcp.json.example). Check the flags
+[`examples/mcp.json.example`](../examples/mcp.json.example) and add
+`--state-file` with a path the user can write. Check the flags
 with `rustmistmcp --help` before registering.
 
 **Mint the read-only bearer token (HTTP).** Pass `-f` to point at `mist.json`.

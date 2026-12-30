@@ -47,7 +47,7 @@ Instead:
 2. **Scope the token's role to the narrowest privilege this deployment
    actually needs**, following Mist's own role model:
    - If this deployment only uses read/search tools (the default majority of
-     the tool surface — see `README.md`'s WAN edge tools table and the full
+     the tool surface — see the [WAN edge tools table](reference.md#wan-edge-tools) and the full
      `KNOWN_TOOLS` registry), mint a **read-only / observer-level** org role.
      Do not grant write/admin privileges "for later" — mint a second token
      when a write deployment is actually staged.

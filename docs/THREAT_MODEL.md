@@ -124,7 +124,7 @@ device-profile assignment (both refused at the tool level, not just by
 scope). Applying a change still requires the plan → digest → approve → apply
 lifecycle to complete, which bounds a single stolen token to *proposing*
 changes, not silently applying them — unless `--lab-mode` is enabled, which
-waives the second-principal requirement (see README's `--lab-mode` section)
+waives the second-principal requirement (see [`--lab-mode`](reference.md#--lab-mode))
 and must never run against production.
 
 **The Mist org-scoped API token itself compromised** (not the MCP bearer
@@ -244,9 +244,9 @@ do.
   implemented as tools; intentionally out of reach rather than a gap.
 - **Correlated transport/handler audit `request_id`.** Tracked upstream as
   `mecmcp#269`.
-- **Remote hash-chained audit forwarding to SSDF.** Specified, not yet
-  implemented — see README's "Audit forwarding to the event store" section
-  and `mecmcp#292`.
+- **Remote hash-chained audit forwarding to SSDF.** Available through
+  `--ssdf-audit-endpoint`, off by default — see
+  [Audit forwarding](reference.md#audit-forwarding).
 
 ## Residual risk
 
