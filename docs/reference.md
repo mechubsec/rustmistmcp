@@ -158,8 +158,8 @@ streamable-http for anything shared or remote.
 - The Mist API token still comes from the credential file (or env-var name)
   configured in `mist.json`, never from the client config.
 - Outside a service install, pass `--state-file` with a path you can write;
-  the default is under `/var/lib/rustmistmcp` and the server does not start
-  without it. The native entry in `examples/mcp.json.example` needs it added.
+  the default is under `/var/lib/rustmistmcp`, which an ordinary user cannot
+  write, so the server does not start.
 - `examples/mcp.json.example` has two client entries: the native binary and the
   OCI image (arguments match `server.json`). Replace the placeholder paths.
 - For clients with a small tool budget, add `"--tool-mode", "compact"` to
