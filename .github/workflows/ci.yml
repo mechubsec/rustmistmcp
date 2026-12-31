@@ -95,7 +95,7 @@ jobs:
       - name: Build image
         run: docker build --build-arg VERSION=ci --build-arg REVISION="$GITHUB_SHA" --tag rustmistmcp:ci .
       - name: Conformance
-        uses: mechubsec/mecmcp/packaging/conformance@9dd1d2a410599cedf24a2263bf6e609f3e91b7e7
+        uses: mechubsec/mecmcp/packaging/conformance@ce41d42f3e04d974f9b68f742f4d0c40769e4d7e
         with:
           staging: staging
           manifest: staging/conformance.toml
