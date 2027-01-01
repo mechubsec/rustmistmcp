@@ -208,9 +208,9 @@ do.
 | Delete or `mist_configured` mutation reachable through a crafted patch | Out-of-scope destructive change | `plan_mist_change` refuses `mist_configured`; delete operations are not implemented as tools | In place |
 | Prompt-injected LLM agent attempts an unscoped Mist call via this server | Scope bypass driven by hostile data returned from an earlier Mist read | Deterministic server-side scope/grant enforcement — the model's intent is never trusted, only the token's scope | In place (house rule: deterministic code decides, the model explains) |
 | Oversized or hostile Mist API response | Memory exhaustion or slow client | Response size caps (`RESULT_LIMITS`, 512 KiB text/JSON) | In place |
-| Leaked audit trail correlating transport and handler events | Reduced ability to reconstruct an incident | Transport and handler audit events currently mint different `request_id`s | Known gap — `mecmcp#269`, tracked upstream |
-| Compromised release artifact (supply chain) | Malicious binary/image deployed | Locked `Cargo.lock`, `cargo audit`/`cargo deny` in CI, deterministic release build, digest-pinned OCI base images | In place for build reproducibility; **image signing not yet implemented** |
-| Unsigned OCI image pulled by tag instead of digest | Image substitution between build and pull | Sigstore cosign signing, SBOM and build provenance attestation, CI pinned to exact digests | **Planned** — follow-on to `rustsdcmcp#182` / MEC-349, not yet implemented here (see below) |
+| Leaked audit trail correlating transport and handler events | Reduced ability to reconstruct an incident | Transport and handler audit events for one request share a `request_id` | In place (`mecmcp-audit`) |
+| Compromised release artifact (supply chain) | Malicious binary/image deployed | Locked `Cargo.lock`, `cargo audit`/`cargo deny` in CI, deterministic release build, digest-pinned OCI base images | In place: release archive is cosign-signed and provenance-attested; **OCI images are not cosign-signed** |
+| Unsigned OCI image pulled by tag instead of digest | Image substitution between build and pull | Sigstore cosign signing, SBOM and build provenance attestation, CI pinned to exact digests | Partial: actions pinned to commit SHA, images built with BuildKit provenance and SBOM; **image signature planned** (see below) |
 | Weak local file permissions on secrets | Local credential theft | Documented ownership/mode for `mist.json`, `mist-api-token`, `tokens.json`, `audit-hmac.key` (see `docs/OPERATIONS.md`) | In place, operator-verified |
 | Systemd egress-filter declared but not enforced (unprivileged LXC) | Silent absence of the egress control it appears to provide | Installer probes actual BPF attachment and reports `ENFORCED`/`NOT ENFORCED`/`NO POLICY`/`UNKNOWN`; `RUSTMISTMCP_REQUIRE_EGRESS_FILTER=1` refuses anything short of `ENFORCED` | In place — see `docs/OPERATIONS.md` |
 
@@ -233,17 +233,15 @@ do.
   target, where systemd's own `IPAddressDeny` cannot be trusted to work.
 
 **Planned, not yet implemented:**
-- **Signed release images.** Tracked as a follow-on to `rustsdcmcp#182`
-  (Sigstore cosign signing without long-lived keys, SBOM and build
-  provenance attestations, actions pinned to commit SHA) once that lands in `mecmcp`/`rustsdcmcp`. This repository does
-  not re-derive a separate signing scheme — see MEC-349.
+- **Cosign-signed OCI images.** Images carry BuildKit provenance and SBOM but
+  no signature. The release archive is already cosign-signed (keyless) and
+  provenance-attested, as is its CycloneDX SBOM, which is kept as a workflow
+  artifact.
 - **`/api/v1/self` startup identity probe.** The outbound `HttpMistClient`
   can make the call (`get_mist_self` proves it against a live tenant); no
   code probes it automatically at startup yet.
 - **Delete operations and `mist_configured` assignment/unassignment.** Not
   implemented as tools; intentionally out of reach rather than a gap.
-- **Correlated transport/handler audit `request_id`.** Tracked upstream as
-  `mecmcp#269`.
 - **Remote hash-chained audit forwarding to SSDF.** Available through
   `--ssdf-audit-endpoint`, off by default — see
   [Audit forwarding](reference.md#audit-forwarding).

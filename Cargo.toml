@@ -50,9 +50,8 @@ zeroize = "1"
 # Every shared crate is pinned to one immutable tag so extension TypeIds
 # cannot diverge across the server process. The family standardises on tags
 # at v0.11.0.
-# mecmcp#91 (target-neutral auth scope vocabulary) is the remaining open
-# prerequisite; it is why the shared CLI still spells the profile flag
-# `--device-mapping`.
+# The shared CLI keeps the historic `--device-mapping` spelling for the
+# profile flag.
 mecmcp-audit = { version = "0.42.0", git = "https://github.com/mechubsec/mecmcp", tag = "v0.42.0" }
 mecmcp-auth = { version = "0.42.0", git = "https://github.com/mechubsec/mecmcp", tag = "v0.42.0" }
 mecmcp-changeset = { version = "0.42.0", git = "https://github.com/mechubsec/mecmcp", tag = "v0.42.0" }

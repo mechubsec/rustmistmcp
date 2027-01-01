@@ -77,12 +77,11 @@ preflight refuses, `allowed`/`ok` when it passes.
 That was not always true. `mecmcp#268` settled the outcome *before* running the
 preflight, so a request answered with 403 carried a single audit record saying
 `allowed`/`ok`, and the handler never ran to correct it. Fixed in `mecmcp#270`
-and first released in **v0.8.8**, which this repo pins. No build carrying the
-defect should be deployed.
+and first released in **v0.8.8**; this repo pins a later release. No build
+carrying the defect should be deployed.
 
-`mecmcp#269` remains open: the transport and handler events mint different
-`request_id`s, so the two halves of one request cannot be correlated. That
-degrades analysis; it does not make any single record false.
+The transport and handler events for one request carry the same `request_id`
+(`mecmcp#269`, fixed in `mecmcp` v0.9.0), so the two can be correlated.
 
 ### Audit log rotation
 
@@ -150,8 +149,8 @@ layers agree.
 
 The second condition is now satisfied. Tightening `devices` makes preflight
 denials reachable for the first time, and those had to audit honestly first —
-on v0.8.7 they logged as allowed (`mecmcp#268`). This repo pins v0.8.8, which
-records them as denied, so the scope can be tightened whenever the lab no longer
+on v0.8.7 they logged as allowed (`mecmcp#268`). v0.8.8 and later record them
+as denied, so the scope can be tightened whenever the lab no longer
 needs it open.
 
 Tracked in issue #17.
