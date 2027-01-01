@@ -35,9 +35,8 @@ fn workspace_metadata_lints_and_shared_revision_are_locked() {
         "lto = \"thin\"",
         "codegen-units = 1",
         "strip = \"symbols\"",
-        // mecmcp#90 closed; #91 has not, and it is the reason the shared CLI
-        // still spells the profile flag `--device-mapping`.
-        "mecmcp#91 (target-neutral auth scope vocabulary) is the remaining open",
+        // The Mist profile is passed under the shared CLI's historic flag name.
+        "The shared CLI keeps the historic `--device-mapping` spelling",
     ] {
         assert!(
             WORKSPACE_MANIFEST.contains(expected),

@@ -91,7 +91,7 @@ async fn main() -> Result<()> {
     .context("credential file validation")?;
 
     // The shared CLI retains the historic `device_mapping` spelling. Here it
-    // selects the singleton Mist profile until mecmcp#91 lands.
+    // selects the singleton Mist profile.
     let config = MistConfig::from_path(&args.shared.device_mapping)
         .with_context(|| format!("loading {}", args.shared.device_mapping.display()))?;
 

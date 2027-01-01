@@ -244,7 +244,7 @@ async fn tool_call_reaches_http_client_and_sends_correct_auth_header() {
     // HttpMistClient was reached and attempted to make a real HTTP request.
     //
     // Expected: "Mist API request failed: failed to build HTTP request" or similar HTTP error
-    // Blocked:  "TransportUnavailable: mecmcp#90 blocks live Mist requests..."
+    // Blocked:  "TransportUnavailable: no Mist credential is configured, ..."
     assert!(
         !text.contains("TransportUnavailable"),
         "HttpMistClient should be wired in, but got: {}",

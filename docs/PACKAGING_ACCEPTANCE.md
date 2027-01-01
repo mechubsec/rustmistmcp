@@ -15,16 +15,18 @@ cannot verify for you.
 
 It is **not** a record of the chunk 7 lab run. That run reached a real Mist org
 from LXC 952 and is recorded in issue #11; this checklist targets a separate
-release deployment on VMID 613 and stays unfilled until that happens. Nothing
+release deployment on a newly created guest and stays unfilled until that
+happens. Nothing
 below may be ticked from 952's evidence — in particular 952 was loopback-only
 with no TLS, so the TLS, Host/Origin, and bad-bearer rows were never exercised
 by it.
 
 ## Authorization and target checks
 
-- [ ] Authorized lab inventory confirms VMID **613** and its address are unused.
+- [ ] An unused VMID and address are chosen at run time from the authorized lab
+  inventory, and the VMID is recorded. Do not reuse a number from an older note.
 - [ ] A new unprivileged Debian 13 LXC, and only that LXC, is provisioned with
-  `nesting=1`; VMID 612 and unrelated guests are untouched.
+  `nesting=1`; unrelated guests are untouched.
 - [ ] Release-specific snapshot name, node, and pre-deploy binary SHA recorded.
 
 ## Artifact and host evidence
@@ -68,18 +70,18 @@ Mist API-token credential.
   deployment or environment (lab and production use separately revocable
   tokens).
 
-## Image provenance (pending MEC-349)
+## Image provenance
 
-Signed release images and CI pinned to exact digests are tracked as a
-follow-on to `rustsdcmcp#182` / MEC-349 and are **not yet implemented** for
-this repository. Until that lands, this section stays unchecked and the
-existing digest-pinned-but-unsigned OCI image evidence above (candidate
-binary hash, deployed hash, immutable OCI digest) is the available
-provenance bar.
+The release archive is cosign-signed and provenance-attested. OCI images are
+built with BuildKit provenance and SBOM but are **not yet cosign-signed**, so
+the signature row stays unchecked.
 
-- [ ] cosign signature and SBOM/provenance attestation verified against the
-  deployed image digest (blocked on MEC-349 landing in `mecmcp`/`rustsdcmcp`
-  and being extended to this repository's release pipeline).
+- [ ] Release archive verified with `cosign verify-blob` against its
+  `.cosign.bundle`.
+- [ ] Provenance and SBOM attestations checked against the deployed image
+  digest.
+- [ ] cosign signature verified against the deployed image digest (blocked
+  until this repository signs its images).
 
 Do not fill this record until the upstream-reference refresh/regeneration has
 been reviewed with zero parity gaps and the runtime/outbound blockers are closed.

@@ -2,7 +2,7 @@
 //!
 //! Validation here checks only Mist catalog data. It does not construct a URL,
 //! encode a request, read a secret, decode a response, or enforce HTTP stream
-//! limits; those shared transport duties remain blocked on mecmcp#90.
+//! limits; `client` and the shared transport own those duties.
 
 use std::collections::{BTreeMap, BTreeSet};
 

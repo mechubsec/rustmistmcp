@@ -17,8 +17,9 @@ touch it — check the tag, not this sentence, before any guest operation. It wa
 briefly VMID 610 tagged `disposable`; both changed in the 2026-08-12 renumber,
 and 610 no longer exists in the cluster.
 
-What that does *not* establish: the deployment is loopback-only with no TLS, one
-org, one grant-bearing token, and three read tools. The `/api/v1/self` *startup*
+What that does *not* establish: that run was loopback-only with no TLS (the
+deployment has since gained a TLS listener), one org, one grant-bearing token,
+and three read tools. The `/api/v1/self` *startup*
 identity probe is still unimplemented — the operator-facing `get_mist_self` tool
 is a different thing. Mutating tools now exist for batch-1 WAN edge configuration
 objects (networks, services, service policies, gateway templates, device
