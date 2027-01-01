@@ -22,7 +22,7 @@ jobs:
   # licence needed). PRs and pushes scan their own commits; the weekly
   # schedule scans full history.
   secrets:
-    uses: mechubsec/.github/.github/workflows/gitleaks.yml@1f46f69afab3cc1c77efa196747bc3a5e45a3755
+    uses: mechubsec/.github/.github/workflows/gitleaks.yml@5bd65e878e3019a81f51dd9dd545933f059d6f76
 
   secrets-and-supply-chain:
     runs-on: ubuntu-24.04
